@@ -1,0 +1,9 @@
+{
+  "name": "axodus-sentinel-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": "22.x"},
+  "scripts": {"build": "node scripts/build.mjs", "test": "node --test", "publish-snapshot": "node scripts/publish-once.mjs"},
+  "dependencies": {"@vercel/blob": "2.6.1"}
+}

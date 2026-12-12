@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sentinel | Axodus</title>
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/sentinel.css">
+  <script type="module" src="/sentinel.mjs"></script>
+</head>
+<body>
+  <header><span>Axodus</span><span aria-hidden="true"> / </span><strong>Sentinel</strong></header>
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <h1 id="title">Market Watch</h1>
+      <p>Read-only observations for the closed M30 profile.</p>
+    </section>
+    <section class="panel" aria-labelledby="snapshot">
+      <div class="panel-head">
+        <h2 id="snapshot">M30 snapshot</h2>
+        <p id="status" class="status" role="status" data-status="UNAVAILABLE">Feed unavailable</p>
+      </div>
+      <dl class="facts">
+        <div><dt>Source</dt><dd id="source">—</dd></div>
+        <div><dt>Candle close (UTC)</dt><dd id="close">—</dd></div>
+        <div><dt>Market observation (UTC)</dt><dd id="observed">—</dd></div>
+        <div><dt>Evaluated / universe</dt><dd id="coverage">—</dd></div>
+      </dl>
+      <table aria-label="Observed pairs" id="safe-table" hidden>
+        <thead><tr><th scope="col">Pair</th><th scope="col">State</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty">Current observations are unavailable.</p>
+    </section>
+  </main>
+</body>
+</html>

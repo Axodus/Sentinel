@@ -1,0 +1,2 @@
+# Unified patches use a literal space for blank context lines.
+run-analysis.patch whitespace=-blank-at-eol,-blank-at-eof

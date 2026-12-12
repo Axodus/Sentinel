@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="sentinel-csrf-token" content="__SENTINEL_CSRF_TOKEN__">
+  <title>Sentinel | Axodus</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <style>
+    @font-face { font-family: Inter; src: url('/assets/inter-roman-latin.woff2') format('woff2');
+      font-style: normal; font-weight: 100 900; font-display: swap; }
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #101620; color: #e9f1f5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { background: #172331; border-bottom: 1px solid #2e4352; padding: 22px max(22px, calc((100vw - 1240px)/2)); }
+    .brand { color: #74d8ba; font-size: 12px; font-weight: 800; letter-spacing: .18em; }
+    h1 { margin: 8px 0 4px; font-size: clamp(26px, 4vw, 40px); letter-spacing: -.04em; }
+    .sub { color: #9db3bf; margin: 0; }
+    main { max-width: 1284px; padding: 28px 22px 60px; margin: auto; }
+    .toolbar, .cards, .tabs { display: flex; gap: 12px; flex-wrap: wrap; align-items: stretch; }
+    .toolbar { align-items: center; justify-content: space-between; margin-bottom: 22px; }
+    .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .analysis-actions { margin-inline-start: auto; }
+    .cache-button { background: #1a2b36; color: #d4e8ee; border-color: #48616e; }
+    .cache-button[aria-pressed="true"] { background: #265849; color: #e9fff5; border-color: #68cfae; }
+    .pair-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; }
+    .watchdog-control { display: inline-flex; gap: 6px; align-items: center; width: fit-content; padding: 6px 9px; margin-inline-start: auto; background: #18232e; border: 1px solid #2b4250; border-radius: 9px; }
+    .watchdog-control[hidden], .cache-button[hidden] { display: none; }
+    .watchdog-control input { flex: none; }
+    .watchdog-control label { display: inline-flex; gap: 8px; align-items: center; font-weight: 700; }
+    .watchdog-control input { width: 18px; height: 18px; accent-color: #69d5b0; }
+    .watchdog-meta { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    select, button { font: inherit; border-radius: 9px; padding: 11px 14px; }
+    select { background: #182a36; color: #e9f1f5; border: 1px solid #48616e; }
+    button { cursor: pointer; border: 1px solid #65c7a9; background: #69d5b0; color: #0b1b1c; font-weight: 750; }
+    button:disabled { opacity: .5; cursor: wait; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 22px; }
+    .card, .panel { background: #18232e; border: 1px solid #2b4250; border-radius: 14px; }
+    .card { padding: 17px; }
+    .label { color: #b7c4cc; font-size: .625rem; letter-spacing: .04em; text-transform: uppercase; }
+    .value { font-size: 18px; font-weight: 700; margin-top: 7px; overflow-wrap: anywhere; }
+    .tabs { margin: 0; }
+    .tabs button { background: #1a2b36; color: #bad0d7; border-color: #2e4653; }
+    .tabs button.active { background: #265849; color: #e9fff5; border-color: #68cfae; }
+    .panel { overflow: auto; }
+    table { border-collapse: collapse; width: 100%; min-width: 960px; text-align: left; }
+    th, td { border-bottom: 1px solid #2c4050; padding: 13px 12px; vertical-align: top; }
+    th { color: #9db7c1; font-size: 12px; font-weight: 700; text-transform: uppercase; }
+    td { font-size: 13px; }
+    .badge { display: inline-block; border-radius: 999px; padding: 4px 9px; font-weight: 800; font-size: 11px; background: #31414d; }
+    .ELIGIBLE { background: #215846; color: #b6f8df; }
+    .WATCH { background: #655025; color: #ffe7ac; }
+    .STALE, .SUSPENDED { background: #613942; color: #ffd4da; }
+    .EXCLUDED { background: #3c4650; color: #cbd5dd; }
+    .compass-panel { margin-top: 22px; padding: 18px; }
+    .compass-counts { color: #b6d3dc; font-size: 13px; margin: 6px 0 14px; }
+    .compass-state { font-weight: 800; }
+    .confirmation { display: grid; gap: 4px; min-width: 96px; }
+    .confirmation .segments { display: flex; gap: 3px; }
+    .confirmation .segments span { width: 24px; height: 8px; border-radius: 4px; background: #52606a; }
+    .confirmation { margin-top: 6px; }
+    .confirmation .segments .failed, .confirmation .segments .regressed { background: #e47379; }
+    .confirmation .segments .pending { background: #edbf53; }
+    .confirmation .segments .validated { background: #66d1a5; }
+    .evidence-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; min-width: 145px; }
+    .evidence-list li { display: flex; gap: 6px; align-items: baseline; }
+    .evidence-list .icon { width: 14px; flex: 0 0 14px; font-weight: 900; }
+    .evidence-list .validated .icon { color: #71d6ac; }
+    .evidence-list .pending .icon { color: #ebc46b; }
+    .evidence-list .failed .icon { color: #ec7b83; }
+    .evidence-list .regressed .icon { color: #ec7b83; }
+    .evidence-list .info .icon { color: #a4bac4; }
+    .muted, #notice { color: #a4bac4; }
+    #notice { min-height: 24px; margin: 14px 2px; }
+    .foot { margin-top: 18px; font-size: 12px; color: #8fa8b3; }
+    details { margin-top: 18px; }
+    summary { cursor: pointer; font-weight: 700; }
+    #history { padding-left: 20px; color: #b9d0d7; }
+    #history li { margin: 8px 0; }
+
+    :root {
+      --carbon: #101418; --graphite: #181e24; --line: #313b44; --cyan: #5cc6d0;
+      --ink: #eef3f4; --muted: #aab8bf;
+      background: var(--carbon); color: var(--ink);
+    }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; }
+    .site-header { display: flex; justify-content: space-between; align-items: center; gap: 15px;
+      background: var(--carbon); border-color: var(--line); padding-block: 17px; }
+    .identity { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none;
+      font-size: 12px; font-weight: 780; letter-spacing: .14em; }
+    .identity-divider { color: var(--cyan); padding-inline: 3px; }
+    .identity-mark { display: block; width: 26px; height: auto; flex: none; }
+    .preview-badge, #simulation-badge { color: var(--cyan); font-size: 10px; letter-spacing: .1em;
+      border: 1px solid #35545a; padding: 5px 8px; border-radius: 4px; text-align: center; }
+    .landing { max-width: none; padding: 0; }
+    .hero { min-height: clamp(510px, 65vw, 660px); display: grid; align-items: center; padding: 60px max(24px, calc((100vw - 1240px)/2));
+      background: linear-gradient(90deg, #101418 0%, #101418e8 24%, #10141828 64%, #10141812 100%), url('/assets/sentinel-optical-unit.webp') center 49% / cover no-repeat, var(--carbon);
+      border-bottom: 1px solid var(--line); }
+    .brand { color: var(--cyan); }
+    .hero h1 { font-size: clamp(58px, 8.1vw, 118px); line-height: .94; letter-spacing: -.075em; margin: 18px 0 24px; }
+    .hero-description { color: #c1cdd0; font-size: clamp(15px, 2vw, 18px); line-height: 1.6; max-width: 36ch; margin: 0 0 28px; }
+    .launch { display: inline-flex; gap: 26px; color: #102023; background: var(--cyan); border-radius: 6px; padding: 14px 17px;
+      text-decoration: none; font-weight: 750; }
+    .launch:hover, #refresh:hover { background: #87dbe1; }
+    .capabilities, .landing-compass { max-width: 1284px; padding: 28px 22px; margin: auto; }
+    .capabilities { display: grid; gap: 22px; grid-template-columns: repeat(3, 1fr); }
+    .capabilities article { border-top: 1px solid var(--line); padding-top: 10px; }
+    .capabilities h2, .landing-compass h2 { font-size: 16px; }
+    .capabilities p, .landing-compass p { color: var(--muted); line-height: 1.52; }
+    .landing-compass { border-top: 1px solid var(--line); }
+    .source-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 12px; }
+    .source-context p { font-size: 13px; line-height: 1.45; }
+    .timezone-control { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 13px; }
+    .timezone-control select { color: var(--ink); font-size: 13px; }
+    .reading-details { margin: 6px 0 0; padding: 0; list-style: none; color: var(--muted); }
+    #rows td:nth-child(2) { font-variant-numeric: tabular-nums; }
+    .ticker-copy { padding: 0; border: 0; border-radius: 2px; background: transparent; color: inherit; font: inherit; }
+    .ticker-copy:hover { text-decoration: underline; text-underline-offset: .18em; }
+    #clipboard-status { position: fixed; z-index: 1; inset: auto 16px 16px auto; margin: 0; pointer-events: none; }
+    #clipboard-status:not(:empty) { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px;
+      background: var(--graphite); color: var(--ink); font-size: 13px; }
+    .pair-direction { margin-inline-start: .35em; font-weight: 800; }
+    .pair-direction.up { color: #80deb0; }
+    .pair-direction.down { color: #ff9b9f; }
+    .observation-heading h2, .asset-heading { font-size: 20px; margin: 0; }
+    .asset-heading { margin-bottom: 14px; }
+    .toolbar { margin-bottom: 14px; }
+    .card, .panel, select, .watchdog-control, .cache-button, .tabs button { background: var(--graphite); border-color: var(--line); }
+    .card, .panel { border-radius: 8px; }
+    .cards { grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); margin-bottom: 12px; }
+    .card { padding: 13px; }
+    .card .value { font-size: 14px; line-height: 1.4; }
+    #refresh { background: var(--cyan); border-color: var(--cyan); color: var(--carbon); }
+    .cache-button:disabled { cursor: default; }
+    .cache-button[aria-pressed="true"], .tabs button.active { border-color: var(--cyan); background: #15282c; color: #c2f1f3; }
+    .pair-controls { flex-wrap: nowrap; }
+    .tabs { flex: 1; flex-wrap: nowrap; min-width: 0; overflow: auto; padding: 4px; margin: -4px; }
+    .tabs button, .watchdog-control { white-space: nowrap; font-size: 13px; }
+    .watchdog-control input { width: 15px; height: 15px; accent-color: var(--cyan); }
+    #outcome, #last-success-note { margin: 12px 0; padding: 12px; background: var(--graphite); border-left: 3px solid var(--cyan); font-size: 14px; }
+    #outcome[data-tone="attention"], #last-success-note { border-color: #deb87a; }
+    #last-success-note { color: #ffe2b0; }
+    .asset-heading { margin-top: 22px; }
+    th, td { border-color: var(--line); }
+    td.badge { display: table-cell; background: none; border-radius: 0; padding: 13px 12px; }
+    .compass-panel h2 { margin: 0; font-size: 19px; }
+    .compass-panel { border-top: 2px solid #477077; }
+    .compass-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px;
+      list-style: none; margin: 0; padding: 0; }
+    .compass-card { min-width: 0; background: var(--carbon); border: 1px solid var(--line); border-radius: 6px;
+      padding: 14px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; }
+    .compass-card-title { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+    .compass-card h3 { font-size: 16px; margin: 0; }
+    .compass-card .compass-state { font-size: 11px; letter-spacing: .04em; }
+    .compass-context, .compass-reason { margin: 6px 0 0; }
+    .compass-context, .compass-details dt { color: var(--muted); }
+    .compass-details { margin: 12px 0 0; padding-top: 9px; border-top: 1px solid var(--line); font-size: 12px; }
+    .compass-details > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 6px; margin: 3px 0; }
+    .compass-details dd { margin: 0; }
+    .compass-empty { margin: 10px 0 0; color: var(--muted); }
+    .compass-state.HOT { color: #e2c691; }
+    .compass-state.OBSERVING { color: var(--cyan); }
+    .compass-state.COLD { color: #aec2ed; }
+    .compass-state.UNKNOWN { color: #b6bec4; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    @media (max-width: 860px) {
+      .dashboard table { min-width: 0; }
+      .dashboard table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .dashboard table, .dashboard tbody, .dashboard tr, .dashboard td.badge { display: block; }
+      .dashboard tr { padding: 9px 13px; border-bottom: 1px solid var(--line); }
+      .dashboard tr:last-child { border-bottom: 0; }
+      .dashboard td, .dashboard td.badge { display: grid; grid-template-columns: minmax(84px, .65fr) minmax(0, 1.35fr);
+        gap: 8px; border: 0; padding: 6px 0; overflow-wrap: anywhere; }
+      .dashboard td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
+      #rows td:first-child { display: block; font-weight: 750; font-size: 15px; }
+      #rows td:first-child::before { content: none; }
+      .dashboard td[colspan] { display: block; }
+      .dashboard .evidence-list { min-width: 0; }
+    }
+    @media (max-width: 580px) {
+      .site-header { padding-inline: 16px; }
+      .hero { min-height: 0; padding: 278px 18px 38px; align-items: end;
+        background: linear-gradient(180deg, #10141800 13%, #10141835 39%, #101418 67%), url('/assets/sentinel-optical-unit.webp') 72% 0 / auto 365px no-repeat, var(--carbon); }
+      .hero h1 { font-size: clamp(47px, 12vw, 68px); }
+      .capabilities, .landing-compass { padding-inline: 18px; }
+      .capabilities { grid-template-columns: 1fr; gap: 8px; }
+      .dashboard { padding: 18px 14px 36px; }
+      .cards { grid-template-columns: 1fr; gap: 6px; }
+      .card { display: grid; grid-template-columns: 1fr 1fr; align-items: baseline; gap: 10px; }
+      .card .value { margin-top: 0; }
+      .analysis-actions { margin-inline-start: 0; }
+      .compass-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <a class="identity" href="#home"><img class="identity-mark" src="/favicon.png" width="339" height="273" alt=""><span>AXODUS <span class="identity-divider">/</span> SENTINEL</span></a>
+    <span class="preview-badge">DEVELOPMENT PREVIEW</span>
+  </header>
+  <main id="home" class="landing">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="brand">MARKET OBSERVATION · AXODUS</p>
+        <h1 id="hero-title" tabindex="-1">See beyond<br>the noise.</h1>
+        <p class="hero-description">Scan the market, verify data freshness, and review eligible pairs — in one focused observation workspace.</p>
+        <a class="launch" href="#dashboard">Launch Sentinel <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+    <section class="capabilities" aria-label="Sentinel capabilities">
+      <article><h2>Market scanning</h2><p>Review evaluated pairs and the coverage of each M30 observation.</p></article>
+      <article><h2>Data freshness</h2><p>Trace the latest attempt, candle close and source evidence.</p></article>
+      <article><h2>Asset qualification</h2><p>Inspect confirmation checks and the reasons behind each pair status.</p></article>
+    </section>
+    <aside class="landing-compass"><h2>Compass</h2><p>Independent assessment of the strategy environment. Compass does not execute trades.</p></aside>
+  </main>
+  <main id="dashboard" class="dashboard" aria-label="Sentinel dashboard" hidden>
+    <div class="toolbar">
+      <div class="actions observation-heading"><h2 id="observation-title" tabindex="-1">Market Observation</h2><label for="profile" class="sr-only">Profile</label><select id="profile"><option value="M30">M30 · pilot</option></select></div>
+      <div class="actions analysis-actions">
+        <button id="refresh" type="button">Run Analysis</button>
+        <button id="last-success-toggle" class="cache-button" disabled type="button" aria-pressed="false" aria-describedby="last-success-note">Load Data Cache</button>
+      </div>
+    </div>
+    <div class="source-context"><p class="sub" id="source-note"></p><strong id="simulation-badge" hidden>SIMULATED EVIDENCE</strong>
+    </div>
+    <div class="cards">
+      <div class="card"><div class="label">Collection health</div><div class="value" id="health">—</div></div>
+      <div class="card"><div class="label">M30 close / target</div><div class="value" id="close">—</div></div>
+      <div class="card"><div class="label">Latest attempt</div><div class="value" id="last">—</div></div>
+      <div class="card"><div class="label">Data freshness</div><div class="value" id="freshness">—</div></div>
+      <div class="card"><div class="label" id="next-label">Next observation</div><div class="value" id="next">—</div></div>
+      <div class="card" id="scheduled-close-card" hidden><div class="label">Next scheduled close</div><div class="value" id="scheduled-close">—</div></div>
+      <div class="card"><div class="label">Profile coverage</div><div class="value" id="coverage">—</div></div>
+    </div>
+    <p id="outcome" role="status"></p>
+    <p id="last-success-note" role="status" hidden></p>
+    <h2 class="asset-heading">Asset Selection</h2>
+    <div class="pair-controls">
+    <div class="tabs" role="group" aria-label="Pair lists">
+      <button data-tab="eligible" class="active" type="button">Eligible</button>
+      <button data-tab="watch" type="button">Watching</button>
+      <button data-tab="new" type="button">New candidates</button>
+      <button data-tab="stale" type="button">Stale</button>
+      <button data-tab="excluded" type="button">Excluded</button>
+    </div>
+      <section class="watchdog-control" id="watchdog-panel" hidden aria-label="Automatic M30 updates">
+        <label for="watchdog-toggle"><input id="watchdog-toggle" type="checkbox" aria-describedby="watchdog-status"> Auto M30</label>
+        <span class="watchdog-meta" id="watchdog-status" role="status">Automatic updates are off.</span>
+      </section>
+    </div>
+    <div class="panel"><table><thead><tr><th scope="col">Pair</th><th scope="col">24h Change</th><th scope="col">Confirmed</th><th scope="col">Validation / Details</th><th scope="col">Candidate</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <details><summary>Round history</summary><ol id="history"></ol></details>
+    <section class="panel compass-panel" id="compass-panel" aria-labelledby="compass-heading">
+      <h2 id="compass-heading">Compass · M5 Trend Continuation</h2>
+      <p class="muted">Independent strategy environment assessment · Read-only. Compass does not execute trades.</p>
+      <p id="compass-status" role="status">Loading Compass evidence…</p>
+      <p class="compass-counts" id="compass-counts"></p>
+      <p id="compass-empty" class="compass-empty" hidden></p>
+      <ul id="compass-cards" class="compass-grid" role="list" aria-label="Compass assessments" hidden></ul>
+    </section>
+    <p id="notice" role="status"></p>
+    <footer>
+      <p class="foot" id="footer-note">M30 applies only to this pilot. The replay is historical and never actionable market eligibility. No artificial Top N is added to an empty list.</p>
+      <div class="timezone-control"><label for="display-zone">Display time zone</label>
+        <select id="display-zone">
+          <option value="UTC">UTC</option>
+          <option value="local">Local</option>
+          <option value="America/Sao_Paulo">Brasília (America/Sao_Paulo)</option>
+        </select>
+        <span id="display-zone-status" class="sr-only" role="status"></span>
+      </div>
+    </footer>
+  </main>
+  <p id="clipboard-status" role="status"></p>
+  <script>
+    const profile = document.getElementById('profile');
+    const tbody = document.getElementById('rows');
+    const notice = document.getElementById('notice');
+    const history = document.getElementById('history');
+    const refresh = document.getElementById('refresh');
+    const compassCards = document.getElementById('compass-cards');
+    const compassEmpty = document.getElementById('compass-empty');
+    const compassReason = { M30_CLOSED_BARS_NOT_PUBLISHED: 'Closed M30 bars are not published by this Sentinel round.',
+      M5_CLOSED_BARS_NOT_PUBLISHED: 'Closed M5 bars are not published by this Sentinel round.',
+      MARKET_EVIDENCE_WARMING: 'Public candle history is warming; this pair is not yet classified.',
+      MARKET_EVIDENCE_UNAVAILABLE: 'Public candle evidence is unavailable or invalid.',
+      MARKET_RATE_LIMITED: 'Public candle collection is paused by a rate limit.',
+      SENTINEL_SIDE_NOT_PUBLISHED: 'Sentinel did not publish a usable side.',
+      SENTINEL_ROW_NOT_CURRENT: 'Pair was not evaluated at the current close.',
+      COMPASS_EVIDENCE_PROVENANCE_INCOMPLETE: 'Evidence time or source is incomplete.',
+      COMPASS_EVALUATION_FAILED: 'Compass could not validate this observation.',
+      COMPASS_EVALUATION_INVALID: 'Compass returned an invalid classification.',
+      JOINT_OVERSTRETCH: 'RSI and EMA distance are jointly overstretched.',
+      INADEQUATE_SUSTAINED_VOLUME: 'Sustained quote volume is insufficient.',
+      CONFIRMED_STRUCTURE_LOSS: 'M30 structure was lost.',
+      REQUIRED_EVIDENCE_INVALID_OR_UNAVAILABLE: 'Required candle evidence is unavailable or invalid.',
+      M30_CONTEXT_INTACT: 'M30 directional context is intact.',
+      M30_RESET_CONFIRMED: 'M30 EMA9 pullback reset is confirmed.',
+      M30_CONTEXT_PENDING: 'M30 directional context is still developing.',
+      M30_RESET_PENDING: 'M30 EMA9 pullback reset is pending.',
+      M5_RESPONSE_PENDING: 'Closed M5 response is pending.',
+      M5_RESPONSE_CONFIRMED: 'First closed M5 response is confirmed.' };
+    const compassOrder = new Map(['HOT', 'OBSERVING', 'COLD', 'UNKNOWN'].map((state, index) => [state, index]));
+    let currentCompass = null;
+    function renderCompass(result) {
+      currentCompass = result;
+      const status = document.getElementById('compass-status');
+      const counts = document.getElementById('compass-counts');
+      const focusedTicker = activeTicker(compassCards);
+      const current = result?.status === 'CURRENT';
+      status.textContent = current
+        ? `Current Sentinel observation · ${displayTime(result.sentinelCloseAt)} · available ${displayTime(result.sentinelAvailableAt)} · ${result.source}`
+        : result?.status === 'EXPIRED' ? 'Sentinel observation expired. No current Compass classification.'
+          : 'No complete current Sentinel observation for Compass.';
+      counts.textContent = current ? `HOT ${result.counts.HOT} · OBSERVING ${result.counts.OBSERVING} · COLD ${result.counts.COLD} · UNKNOWN ${result.counts.UNKNOWN}` : 'No current results';
+      const showCards = current && result.results?.length > 0;
+      compassCards.hidden = !showCards;
+      compassEmpty.hidden = showCards;
+      compassEmpty.textContent = showCards ? '' : current
+        ? 'Valid current snapshot: no eligible pairs and no HOT results.' : 'No current Compass result.';
+      const ordered = showCards ? [...result.results].sort((left, right) =>
+        (compassOrder.get(left.state) ?? compassOrder.size) - (compassOrder.get(right.state) ?? compassOrder.size)) : [];
+      compassCards.replaceChildren(...ordered.map(compassCard));
+      restoreTickerFocus(compassCards, focusedTicker);
+    }
+    function compassCard(item) {
+      const card = compassText('li', 'compass-card');
+      const title = compassText('div', 'compass-card-title');
+      const state = compassText('span', 'compass-state', item.state);
+      state.classList.add(item.state);
+      const ticker = document.createElement('h3');
+      ticker.append(tickerCopy(item.symbol));
+      title.append(ticker, state);
+      const direction = { LONG: 'Long', SHORT: 'Short' }[item.side] ?? 'Direction unavailable';
+      const context = compassText('p', 'compass-context', `${direction} · M5 Trend Continuation`);
+      const reason = item.reasons?.map(code => compassReason[code] ?? 'Evidence unavailable.').join(' ');
+      const facts = document.createElement('dl');
+      facts.className = 'compass-details';
+      const regime = { INTACT_RESET: 'Trend intact · reset confirmed', RESET_PENDING: 'EMA9 reset pending',
+        CONTEXT_PENDING: 'Directional context pending', FAILED: 'Market gate failed', UNKNOWN: 'Unavailable' }[item.regime] ?? 'Unavailable';
+      const response = { CONFIRMED: 'Confirmed', PENDING: 'Pending', UNKNOWN: 'Unavailable' }[item.m5Response] ?? 'Not reached';
+      const details = [['M30 regime', regime], ['M5 response', response], ['Source time', displayTime(item.sourceTime)],
+        ['Evidence time', displayTime(item.evidenceTime)], ['Valid until', displayTime(item.expiresAt)]];
+      for (const [label, value] of details) {
+        if (value === '—') continue;
+        const fact = document.createElement('div');
+        fact.append(compassText('dt', '', label), compassText('dd', '', value));
+        facts.append(fact);
+      }
+      card.append(title, context, compassText('p', 'compass-reason', reason || 'No reason supplied.'), facts);
+      return card;
+    }
+    let clipboardTimer;
+    function tickerCopy(symbol) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ticker-copy';
+      button.textContent = symbol;
+      button.title = 'Copy ticker';
+      button.setAttribute('aria-label', 'Copy ' + symbol);
+      button.addEventListener('click', async () => {
+        const feedback = document.getElementById('clipboard-status');
+        clearTimeout(clipboardTimer);
+        try {
+          await navigator.clipboard.writeText(symbol);
+          feedback.textContent = 'Copied ' + symbol;
+        } catch {
+          feedback.textContent = 'Could not copy ' + symbol;
+        }
+        clipboardTimer = setTimeout(() => { feedback.textContent = ''; }, 2400);
+      });
+      return button;
+    }
+    function activeTicker(container) {
+      const active = document.activeElement;
+      return container.contains(active) && active.matches('.ticker-copy') ? active.textContent : null;
+    }
+    function restoreTickerFocus(container, symbol) {
+      if (!symbol) return;
+      [...container.querySelectorAll('.ticker-copy')].find(button => button.textContent === symbol)?.focus({ preventScroll: true });
+    }
+    function compassText(tag, className, value = '') {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      element.textContent = value;
+      return element;
+    }
+    async function getCompass() {
+      const response = await fetch(`/api/compass?profile=${encodeURIComponent(profile.value)}`);
+      if (!response.ok) throw new Error('Compass read-only view unavailable.');
+      renderCompass(await response.json());
+    }
+    const watchdogPanel = document.getElementById('watchdog-panel');
+    const watchdogToggle = document.getElementById('watchdog-toggle');
+    let tab = 'eligible'; let current = null; let showHistorical = false;
+    const lastSuccessToggle = document.getElementById('last-success-toggle');
+    const lastSuccessNote = document.getElementById('last-success-note');
+    lastSuccessToggle.addEventListener('click', () => {
+      showHistorical = !showHistorical; tab = 'eligible'; if (current) render(current);
+    });
+    const stateLabel = { ELIGIBLE: 'Eligible', WATCH: 'Watching', STALE: 'Stale', SUSPENDED: 'Suspended', EXCLUDED: 'Excluded' };
+    const changeLabel = { ENTROU: 'Entered', FICOU: 'Stayed', FICOU_CONDICIONAL: 'Stayed conditionally',
+      SAIU: 'Exited', SUSPENSO: 'Suspended', EXCLUIDO: 'Excluded', EM_OBSERVACAO: 'Watching',
+      DADOS_INSUFICIENTES: 'Insufficient data' };
+    const reasonLabel = value => ({ 'volatility:persistent-closed-30m': 'Persistent M30 movement',
+      'volatility:single-candle-concentration': 'Isolated M30 spike', 'liquidity:window-filter-failed': 'Liquidity filter failed',
+      'book:spread-or-depth-filter-failed': 'Spread or depth filter failed', 'candles:insufficient-closed-30m-window': 'Insufficient closed M30 candles',
+      'data:stale-or-invalid': 'Stale or invalid data', 'data:insufficient-closed-volume-window': 'Insufficient closed volume window',
+      'liquidity:passed-before-volatility-ranking': 'Liquidity passed', 'eligibility:critical-filter-suspension': 'Critical filter suspension',
+      'operator:suspended': 'Operator suspension', 'rotation:awaiting-confirmations': 'Awaiting confirmations',
+      'rotation:confirmation-met': 'Confirmation reached', 'rotation:critical-filter-exit': 'Critical filter exit',
+      'rotation:provisional-conditional-retention': 'Conditional retention',
+      'rotation:provisional-consecutive-degradation-exit': 'Consecutive degradation exit',
+      'rotation:retained': 'Retained', 'collection:failure': 'Collection failed',
+      'data:not-collected': 'Not collected', 'watch:observation-unavailable': 'Observation unavailable',
+      'watch:critical-filter-suspension': 'Critical filter suspension',
+      'watch:conditional-retention': 'Retained conditionally after one degradation',
+      'watch:consecutive-degradation-exit': 'Exited after two degradations',
+      'watch:isolated-spike': 'Isolated spike under observation',
+      'watch:two-of-three-confirmed': 'Two of three distinct closes confirmed',
+      'watch:no-current-checks-validated': 'No current check passed', 'watch:book-confirmation-pending': 'Current order-book validation pending', 'watch:awaiting-confirmation': 'Awaiting another closed-candle confirmation',
+      'watch:evidence-invalid': 'Observation evidence invalid',
+      'watch:soft-check-evidence-unavailable': 'Soft-check evidence unavailable',
+      'watch:one-soft-regression-retained': 'One check regressed; eligibility retained',
+      'watch:two-distinct-soft-regressions': 'Two checks regressed; under observation',
+      'watch:three-soft-checks-validated': 'Three soft checks validated',
+      'candles:noncanonical-close': 'Latest closed candle does not match this M30 close',
+      'budget:not-reevaluated': 'Not selected for detailed analysis this round',
+      'collection:cancellation-inconclusive': 'Collection cancellation unconfirmed',
+      'base:market-filter': 'Excluded by the base market filter' })[value] ?? 'Evidence unavailable';
+    const statusLabel = { SUCCESS_WITH_CANDIDATES: 'Candidates available', SUCCESS_NO_ELIGIBLE_CANDIDATES: 'No eligible candidates',
+      INSUFFICIENT_OR_STALE_DATA: 'Insufficient or stale data', COLLECTION_FAILURE: 'Collection failed',
+      PIPELINE_FAILURE: 'Analysis failed', CANCELLATION_INCONCLUSIVE: 'Cancellation unconfirmed' };
+    const healthLabel = { NOT_OBSERVED: 'Not observed', VALID_DATA: 'Valid data', PARTIAL_OR_STALE: 'Partial or stale data',
+      COLLECTION_FAILURE: 'Collection failed', CANCELLATION_INCONCLUSIVE: 'Cancellation unconfirmed',
+      HISTORICAL_OBSERVATION_EXPIRED: 'Historical observation expired' };
+    const errorLabel = { CYCLE_ALREADY_RUNNING_OR_UNRECOVERED: 'A round is running or its lock needs review.',
+      FIXTURE_IDENTITY_MISMATCH: 'The fixture changed; this history cannot be reused.',
+      STATE_SCHEMA_INVALID: 'Stored state is invalid.', PROFILE_NOT_AVAILABLE: 'Profile unavailable.',
+      ORIGIN_NOT_ALLOWED: 'This action is available only from the local Sentinel page.',
+      REQUEST_ORIGIN_PROOF_REQUIRED: 'Open the local Sentinel page and retry the analysis.',
+      DEV_SESSION_UNAVAILABLE_EXPIRED_OR_REVOKED: 'The approved DEV session is unavailable, expired, or revoked.',
+      DEV_STAGE_BINDING_UNAVAILABLE: 'The installed Sentinel package identity could not be verified.',
+      DEV_SESSION_HOST_CONDITION_UNVERIFIED: 'The required DEV host condition is unavailable.',
+      DEV_SESSION_HOST_RESOURCES_INSUFFICIENT: 'The host does not meet the approved resource condition.',
+      DEV_SESSION_RUNTIME_IDENTITY_INVALID: 'The Sentinel runtime identity is invalid.',
+      DEV_SERVICE_POLICY_INVALID_OR_EXPIRED: 'The approved DEV session is invalid or expired.',
+      DEV_SERVICE_EFFECTIVE_ROUTE_UNVERIFIED: 'The effective Sentinel network restrictions could not be verified.',
+      DEV_SERVICE_DNS_ROUTE_CHANGED: 'The current Binance address is outside the approved route.',
+      DEV_SERVICE_DNS_UNAVAILABLE: 'No usable Binance address was returned by DNS.',
+      DEV_SERVICE_DNS_TEMPORARY_FAILURE: 'The DNS lookup timed out or is temporarily unavailable.',
+      DEV_SERVICE_DNS_HOST_NOT_FOUND: 'DNS could not find the approved Binance hostname.',
+      DEV_SERVICE_DNS_NO_ADDRESS_RECORD: 'DNS returned no address record for the approved Binance hostname.',
+      DEV_SERVICE_DNS_LOOKUP_FAILED: 'The approved Binance hostname lookup failed.',
+      DEV_SERVICE_C06_INVALID: 'The durable one-use run ledger could not be verified.',
+      DEV_SERVICE_ROUND_AUTHORITY_INVALID: 'The run authorization did not match this package or M30 close.',
+      DEV_SERVICE_RUN_ID_INVALID: 'The run identifier is invalid.',
+      DEV_SERVICE_POLICY_CHANGED: 'The approved DEV session changed during analysis.',
+      DEV_SERVICE_STAGE_BINDING_INVALID: 'The installed package binding is invalid.',
+      DEV_SERVICE_MANIFEST_MISMATCH: 'The installed package manifest does not match its binding.',
+      DEV_SERVICE_MANIFEST_INVALID: 'The installed package manifest is invalid.',
+      DEV_SERVICE_PAYLOAD_MISMATCH: 'An installed package file failed its integrity check.',
+      DEV_SERVICE_TRUST_PATH_UNAVAILABLE: 'A protected Sentinel path could not be verified.',
+      DEV_SERVICE_TRUST_FILE_UNAVAILABLE: 'A required protected Sentinel file is unavailable.',
+      DEV_SERVICE_TRUST_FILE_UNTRUSTED: 'A required protected Sentinel file failed its ownership or mode check.',
+      DEV_SERVICE_TRUST_FILE_CHANGED: 'A protected Sentinel file changed during verification.',
+      DEV_SERVICE_PREFLIGHT_FAILED: 'Sentinel preflight failed; the precise safe diagnostic was unavailable.',
+      DEV_SERVICE_ANALYSIS_FAILED: 'Analysis failed; the precise safe diagnostic was unavailable.',
+      WATCHDOG_NOT_AVAILABLE: 'Automatic M30 updates are unavailable in this mode.',
+      WATCHDOG_ENABLE_VALUE_INVALID: 'The automatic update setting was invalid.',
+      PUBLIC_OPERATIONAL_GATE_CLOSED: 'Public analysis is not enabled for this DEV session.',
+      DEV_SESSION_CLOSE_ALREADY_ATTEMPTED: 'This closed M30 candle was already attempted.',
+      LATEST_CLOSED_CANDLE_REQUIRED: 'A fresh latest closed M30 candle is not available.',
+      ROUND_DEADLINE_EXPIRED: 'The bounded analysis deadline expired.',
+      ANALYSIS_ALREADY_RUNNING: 'An analysis is already running.' };
+    const readableError = value => errorLabel[value] ?? 'The request could not be completed.';
+    const zoneField = document.getElementById('display-zone');
+    const zoneStatus = document.getElementById('display-zone-status');
+    const zoneKey = 'sentinel.displayZone';
+    const zoneValues = new Set(['UTC', 'local', 'America/Sao_Paulo']);
+    function initialZone() {
+      try {
+        const stored = localStorage.getItem(zoneKey);
+        return zoneValues.has(stored) ? stored : 'UTC';
+      } catch { return 'UTC'; }
+    }
+    let timeFormat;
+    let offsetFormat;
+    function selectZone(value) {
+      const timeZone = value === 'local' ? new Intl.DateTimeFormat().resolvedOptions().timeZone : value;
+      try {
+        timeFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23', timeZone });
+        offsetFormat = new Intl.DateTimeFormat('en-GB', { timeZone, timeZoneName: 'shortOffset' });
+      } catch {
+        selectZone('UTC');
+        return;
+      }
+      zoneField.value = value;
+    }
+    selectZone(initialZone());
+    const instant = value => typeof value === 'string' && value ? Date.parse(value) : NaN;
+    function displayTime(value) {
+      const timestamp = instant(value);
+      if (!Number.isFinite(timestamp)) return '—';
+      const offset = offsetFormat.formatToParts(timestamp).find(part => part.type === 'timeZoneName')?.value;
+      const zoneSuffix = !offset || /^GMT(?:[+-]0(?::00)?)?$/.test(offset) ? 'UTC' : offset.replace('GMT', 'UTC');
+      return timeFormat.format(timestamp) + ' ' + zoneSuffix;
+    }
+    zoneField.addEventListener('change', () => {
+      const value = zoneValues.has(zoneField.value) ? zoneField.value : 'UTC';
+      let preferenceSaved = true;
+      try { localStorage.setItem(zoneKey, value); }
+      catch { preferenceSaved = false; }
+      selectZone(preferenceSaved ? value : 'UTC');
+      zoneStatus.textContent = preferenceSaved
+        ? 'Display time zone: ' + zoneField.selectedOptions[0].textContent
+        : 'Time zone preference could not be saved. Showing UTC.';
+      const priorNotice = notice.textContent;
+      if (current) render(current);
+      if (currentCompass) renderCompass(currentCompass);
+      notice.textContent = priorNotice;
+    });
+    const tableLabels = ['Pair', '24h Change', 'Confirmed', 'Validation / Details', 'Candidate'];
+    const percent = new Intl.NumberFormat('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 4 });
+    function readingDetails(cell, item, round, historical, provisional, recorded) {
+      const details = document.createElement('ul');
+      details.className = 'reading-details';
+      const add = value => { const entry = document.createElement('li'); entry.textContent = value; details.append(entry); };
+      if (historical) add('Historical observation');
+      if (item.skipped === true) add('Not evaluated this round');
+      else if (provisional) add(stateLabel[provisional] + ' · provisional');
+      else if (item.state === 'STALE') add(recorded && item.recordedState === 'ELIGIBLE'
+        ? 'Stale now · eligible at recorded close' : 'Stale observation');
+      if (item.ticker24hReadingStatus === 'RECORDED_STALE') add('Stale 24h reading');
+      const addTime = (label, value, roundTime) => {
+        if (Number.isFinite(instant(value)) && instant(value) !== instant(roundTime)) add(label + ' · ' + displayTime(value));
+      };
+      addTime('Pair observed', item.lastObservedAt, round?.closeAt);
+      addTime('24h reading observed', item.ticker24hObservedAt, round?.collectedAt ?? round?.closeAt);
+      if (details.children.length) cell.append(details);
+    }
+    function labelCells(row, labels) {
+      labels.forEach((label, index) => { row.cells[index].dataset.label = label; });
+    }
+    function textCell(row, value) { const cell = row.insertCell(); cell.textContent = String(value ?? '—'); return cell; }
+    const confirmedCodes = new Set(['liquidity:passed-before-volatility-ranking', 'volatility:persistent-closed-30m',
+      'watch:two-of-three-confirmed', 'rotation:confirmation-met', 'watch:three-soft-checks-validated']);
+    const softCheckLabels = { PERSISTENT_MOVEMENT: 'Persistent Movement', CANDLE_QUALITY: 'Candle Quality',
+      TREND_ALIGNMENT: 'Trend Alignment' };
+    function evidenceItem(list, text, status) {
+      const item = document.createElement('li'); item.className = status;
+      const statusWord = status === 'validated' ? 'Validated' : status === 'regressed' ? 'Regressed'
+        : status === 'failed' ? 'Failed' : status === 'pending' ? 'Pending' : null;
+      item.setAttribute('aria-label', statusWord ? `${statusWord}: ${text}` : text);
+      const icon = document.createElement('span'); icon.className = 'icon'; icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = status === 'validated' ? '✓' : status === 'failed' || status === 'regressed' ? '✕'
+        : status === 'pending' ? '•' : '—';
+      const words = document.createElement('span'); words.textContent = statusWord
+        ? `${text} — ${statusWord.toLowerCase()}` : text;
+      item.append(icon, words); list.append(item);
+    }
+    function checkTone(item, id) {
+      const status = item.softChecks?.[id]?.status;
+      return status === 'VALIDATED' ? 'validated'
+        : status === 'REGRESSED' ? 'regressed' : status === 'FAILED' ? 'failed' : 'pending';
+    }
+    function confirmationBar(cell, item) {
+      const wrapper = document.createElement('div'); wrapper.className = 'confirmation';
+      wrapper.setAttribute('role', 'img');
+      const segments = document.createElement('div'); segments.className = 'segments';
+      const labels = [];
+      for (const [id, name] of Object.entries(softCheckLabels)) {
+        const tone = checkTone(item, id);
+        const label = name + ': ' + (tone === 'validated' ? 'confirmed' : tone);
+        labels.push(label);
+        const segment = document.createElement('span'); segment.className = tone;
+        segment.setAttribute('title', label);
+        segments.append(segment);
+      }
+      wrapper.setAttribute('aria-label', labels.join('; '));
+      wrapper.append(segments); cell.append(wrapper);
+    }
+    function validationCells(row, item) {
+      const reasons = item.reasons ?? [];
+      const checks = document.createElement('ul'); checks.className = 'evidence-list';
+      for (const [id, name] of Object.entries(softCheckLabels)) {
+        evidenceItem(checks, name, checkTone(item, id));
+      }
+      row.insertCell().append(checks);
+      const validation = document.createElement('ul'); validation.className = 'evidence-list';
+      const pending = reasons.filter(reason => !confirmedCodes.has(reason));
+      for (const reason of pending) {
+        const failed = reason.includes('failed') || reason.includes('failure') || reason.includes('suspension')
+          || reason.includes('invalid') || reason.includes('cancellation') || reason.includes('single-candle')
+          || reason.includes('regression');
+        const label = reasonLabel(reason);
+        evidenceItem(validation, label, label === 'Evidence unavailable' || reason === 'rotation:retained'
+          ? 'info' : failed ? 'failed' : 'pending');
+      }
+      if (!pending.length) evidenceItem(validation,
+        item.state === 'STALE' || item.state === 'EXCLUDED' ? 'Current validation unavailable' : 'No blockers recorded', 'info');
+      const cell = row.insertCell();
+      cell.append(validation);
+      return cell;
+    }
+    function render(state) {
+      current = state;
+      const recorded = state.mode === 'RECORDED_R1M3';
+      const live = state.mode === 'LIVE_DEV_PUBLIC';
+      const recordedSource = state.source === 'RECORDED_TEST_ROWS' ? 'Recorded test rows' : 'Recorded Binance USD-M';
+      refresh.hidden = recorded;
+      const simulated = state.source === 'SIMULATED_PUBLIC_REST';
+      document.getElementById('simulation-badge').hidden = !simulated;
+      document.getElementById('source-note').textContent = recorded
+        ? `${recordedSource} · read-only local view. Refreshing this page never collects market data.`
+        : live ? state.source === 'SIMULATED_PUBLIC_REST'
+          ? 'Offline transport simulation · Binance USD-M response fixtures · no public request was made.'
+          : 'Supervised Sentinel DEV · public Binance USD-M market data · read-only analysis.'
+          : 'DEV replay with fixed synthetic data. No public collection or order execution.';
+      document.getElementById('footer-note').textContent = recorded
+        ? 'Recorded historical evidence only. Eligible means eligible at the recorded close; stale or skipped pairs are never active. No trading action is available.'
+        : live ? 'M30 is a data-analysis profile only. No trade signals, orders, or execution are available. Stale or skipped pairs are not presented as current.'
+          : 'M30 applies only to this pilot. The replay is historical and never actionable market eligibility. No artificial Top N is added to an empty list.';
+      document.getElementById('next-label').textContent = recorded || live ? 'Market collected at' : 'Next observation';
+      document.querySelector('[data-tab="eligible"]').textContent = recorded ? 'Eligible (recorded)' : 'Eligible';
+      document.getElementById('health').textContent = `${recorded ? recordedSource : live
+        ? state.source === 'SIMULATED_PUBLIC_REST' ? 'Simulated public REST' : 'Binance USD-M public'
+        : 'Fixed synthetic'} · ${healthLabel[state.health] ?? 'Unknown'}`
+        + (state.scheduleFailure ? ` · Schedule stopped: ${readableError(state.scheduleFailure)}` : '');
+      const round = state.lastRound;
+      const failure = state.health === 'COLLECTION_FAILURE' || round?.status === 'COLLECTION_FAILURE';
+      const incomplete = failure || round?.terminalState === 'INCONCLUSIVE';
+      document.getElementById('close').textContent = displayTime(round?.closeAt);
+      document.getElementById('last').textContent = displayTime(round?.finishedAt);
+      document.getElementById('freshness').textContent = incomplete ? 'Current evidence unavailable'
+        : healthLabel[state.health] ?? 'Unavailable';
+      const outcome = document.getElementById('outcome');
+      outcome.dataset.tone = incomplete ? 'attention' : '';
+      outcome.textContent = failure ? 'Collection failed. Current eligibility is unavailable.'
+        : incomplete ? 'Collection incomplete. Current eligibility is unavailable.'
+        : round?.status === 'SUCCESS_NO_ELIGIBLE_CANDIDATES' ? 'Analysis completed successfully. Zero eligible pairs.'
+        : round?.status === 'SUCCESS_WITH_CANDIDATES' ? 'Analysis completed. Eligible-pair evidence is available.'
+        : 'Awaiting observation.';
+      document.getElementById('next').textContent = displayTime(recorded || live ? state.lastRound?.collectedAt : state.nextRoundAt);
+      const watchdog = state.watchdog;
+      watchdogPanel.hidden = !live || !watchdog;
+      document.getElementById('scheduled-close-card').hidden = !live || !watchdog;
+      if (watchdog) {
+        watchdogToggle.checked = watchdog.enabled === true;
+        watchdogToggle.disabled = state.preflight?.status !== 'PASS' && !watchdog.enabled;
+        const labels = { OFF: 'Automatic updates are off.', ARMED: 'Automatic updates are on. Waiting for the next close.',
+          RUNNING: 'Automatic M30 analysis is running.', PAUSED: 'Automatic updates are paused.',
+          PAUSED_AFTER_RESTART: 'Updates paused after an interrupted run; review before resuming.',
+          POLICY_EXHAUSTED: 'The approved DEV policy is exhausted. No more rounds will run.',
+          SKIPPED_AVAILABILITY_GRACE: 'A close was skipped after the availability grace; no catch-up was run.',
+          ERROR_PAUSED: `Automatic updates paused after an error: ${readableError(watchdog.lastError)}` };
+        document.getElementById('watchdog-status').textContent = `${labels[watchdog.status] ?? 'Automatic update state unavailable'}${watchdog.phase === 'WAITING_FOR_CLOSE_GRACE' ? ' Waiting for the close grace period.' : watchdog.phase === 'MISSED_CLOSE_GRACE' ? ' The latest close is outside the grace period.' : ''}`;
+        document.getElementById('scheduled-close').textContent = displayTime(watchdog.nextScheduledCloseAt);
+      }
+      document.getElementById('coverage').textContent = round && !failure ? `${round.evaluatedCount ?? '—'} / ${round.universeCount ?? '—'}` : '—';
+      const historical=state.lastRound?.terminalState==='INCONCLUSIVE' ? state.lastSuccessfulRound : null;
+      if (!historical) showHistorical=false;
+      lastSuccessToggle.disabled = !historical;
+      lastSuccessNote.hidden = !historical || !showHistorical;
+      lastSuccessNote.textContent = historical && showHistorical ? 'Historical cache · last successful M30 close ' + displayTime(historical.lastRound.closeAt) + ' · read-only; current eligibility unavailable.' : '';
+      lastSuccessToggle.setAttribute('aria-pressed', String(showHistorical));
+      lastSuccessToggle.title = showHistorical ? 'Return to the latest attempt' : 'Show the last successful round without collecting new data';
+      const view=showHistorical&&historical?historical:state;
+      const candidates = new Set(view.newCandidates);
+      const provisional = item => !showHistorical && live && state.lastRound?.terminalState === 'INCONCLUSIVE'
+        && state.lastRound.status === 'INSUFFICIENT_OR_STALE_DATA' && item.skipped !== true && item.state === 'STALE'
+        && ['WATCH', 'EXCLUDED', 'SUSPENDED'].includes(item.recordedState) ? item.recordedState : null;
+      const groups = { eligible: [], watch: [], new: [], stale: [], excluded: [] };
+      for (const item of view.rows) {
+        const displayState = provisional(item) ?? item.state;
+        const group = item.skipped === true || displayState === 'STALE' ? 'stale'
+          : displayState === 'EXCLUDED' || displayState === 'SUSPENDED' ? 'excluded'
+          : displayState === 'ELIGIBLE' ? 'eligible' : displayState === 'WATCH' ? 'watch' : 'stale';
+        const section = (group === 'eligible' || group === 'watch') && !provisional(item)
+          && candidates.has(item.symbol) ? 'new' : group;
+        groups[section].push(item);
+      }
+      const names = { eligible: recorded || showHistorical ? 'Eligible (recorded)' : 'Eligible', watch: 'Watching',
+        new: 'New candidates', stale: 'Stale', excluded: 'Excluded' };
+      document.querySelectorAll('[data-tab]').forEach(button => {
+        const key = button.dataset.tab;
+        const unavailable = key === 'eligible' && incomplete && !showHistorical;
+        button.textContent = names[key] + ' (' + (unavailable ? '—' : groups[key].length) + ')';
+        button.classList.toggle('active', key === tab);
+        button.setAttribute('aria-pressed', String(key === tab));
+      });
+      const rows = groups[tab];
+      const focusedTicker = activeTicker(tbody);
+      tbody.replaceChildren();
+      if (!rows.length) { const row = tbody.insertRow(); const cell = row.insertCell(); cell.colSpan = tableLabels.length; cell.className = 'muted'; cell.textContent = tab === 'eligible' && incomplete && !showHistorical ? 'Current eligibility unavailable.' : ({ stale: 'No stale or not re-evaluated pairs.', excluded: 'No excluded or suspended pairs.' })[tab] ?? 'No pairs in this list.'; }
+      for (const item of rows) {
+        const row = tbody.insertRow();
+        const pair = row.insertCell();
+        pair.append(tickerCopy(item.symbol));
+        if (live && !showHistorical && !incomplete && !item.skipped && item.state !== 'STALE') {
+          const direction = { LONG: ['↑', 'Uptrend', 'up'], SHORT: ['↓', 'Downtrend', 'down'] }[item.direction];
+          if (direction) {
+            const [glyph, label, tone] = direction;
+            const arrow = document.createElement('span');
+            arrow.className = 'pair-direction ' + tone;
+            arrow.setAttribute('role', 'img');
+            arrow.setAttribute('aria-label', label);
+            arrow.textContent = glyph;
+            pair.append(arrow);
+          }
+        }
+        confirmationBar(pair, item);
+        const change = item.ticker24hChangePct;
+        textCell(row, Number.isFinite(change) ? percent.format(change) + '%' : '—');
+        const details = validationCells(row, item);
+        readingDetails(details, item, view.lastRound, showHistorical, provisional(item), recorded);
+        textCell(row, candidates.has(item.symbol) ? 'New candidate' : '—');
+        labelCells(row, tableLabels);
+      }
+      restoreTickerFocus(tbody, focusedTicker);
+      history.replaceChildren();
+      for (const round of [...state.history].reverse()) {
+        const item = document.createElement('li');
+        const changes = round.changes.map(change => `${change.symbol}: ${stateLabel[change.state] ?? 'Unknown'} (${changeLabel[change.change] ?? 'Changed'})`).join('; ');
+        item.textContent = `${displayTime(round.closeAt)} · ${statusLabel[round.status] ?? 'Outcome unknown'} · ${changes || (round.closeAt === state.lastRound?.closeAt ? state.lastRound.evaluatedCount + ' of ' + state.lastRound.universeCount + ' pairs evaluated' : 'No pair changes recorded')}`;
+        history.append(item);
+      }
+      notice.textContent = state.lastRound ? `${statusLabel[state.lastRound.status] ?? 'Outcome unknown'} · ${recorded ? 'Recorded read-only' : (state.lastRound.trigger === 'SCHEDULE' || (state.watchdog?.lastHandledCloseAt === state.lastRound.closeAt && state.watchdog?.lastTrigger === 'SCHEDULE')) ? 'Scheduled analysis' : 'Manual analysis'} · ${state.parameterRevision ?? 'Version unavailable'}${state.lastRound.failureReason ? ` · ${state.lastRound.failureReason}` : ''}${live ? '' : ' · historical evidence only'}` : live && state.preflight?.status === 'BLOCKED'
+        ? `Analysis is unavailable · ${readableError(state.preflight.reason)}` : 'Awaiting first observation.';
+    }
+    async function getState() { const response = await fetch(`/api/state?profile=${encodeURIComponent(profile.value)}`); if (!response.ok) throw new Error(`State unavailable (${response.status})`); render(await response.json()); await getCompass().catch(() => renderCompass({ status: 'UNAVAILABLE' })); }
+    refresh.addEventListener('click', async () => {
+      refresh.disabled = true;
+      notice.textContent = 'Analysis is running…';
+      try {
+        const response = await fetch(`/api/refresh?profile=${encodeURIComponent(profile.value)}`, { method: 'POST',
+          headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin',
+            'x-sentinel-csrf': document.querySelector('meta[name="sentinel-csrf-token"]').content } });
+        const data = await response.json(); if (!response.ok) throw new Error(readableError(data.error));
+        render(data.state); await getCompass().catch(() => renderCompass({ status: 'UNAVAILABLE' })); notice.textContent += ` · ${data.cycle === 'DUPLICATE_CLOSED_CANDLE' ? 'Current closed candle was already analyzed; no new confirmation was added.' : data.cycle === 'NO_NEW_OBSERVATION' ? 'No new observation' : 'Analysis complete'}`;
+      } catch (error) { notice.textContent = String(error); }
+      finally { refresh.disabled = false; }
+    });
+    watchdogToggle.addEventListener('change', async () => {
+      watchdogToggle.disabled = true;
+      try {
+        const response = await fetch(`/api/watchdog?profile=${encodeURIComponent(profile.value)}&enabled=${watchdogToggle.checked}`, {
+          method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin',
+            'x-sentinel-csrf': document.querySelector('meta[name="sentinel-csrf-token"]').content } });
+        const data = await response.json();
+        if (!response.ok) throw new Error(readableError(data.error));
+        await getState();
+      } catch (error) { notice.textContent = String(error); await getState().catch(() => {}); }
+      finally { watchdogToggle.disabled = false; }
+    });
+    document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
+      tab = button.dataset.tab;
+      document.querySelectorAll('[data-tab]').forEach(item => item.classList.toggle('active', item === button));
+      if (current) render(current);
+    }));
+    profile.addEventListener('change', () => getState().catch(error => { notice.textContent = String(error); }));
+    let dashboardOpen = false;
+    function navigate() {
+      const isDashboard = location.hash === '#dashboard' || (!location.hash && location.pathname === '/app');
+      document.getElementById('home').hidden = isDashboard;
+      document.getElementById('dashboard').hidden = !isDashboard;
+      if (isDashboard && !dashboardOpen) getState().catch(error => { notice.textContent = String(error); });
+      dashboardOpen = isDashboard;
+      window.scrollTo(0, 0);
+      if (location.hash || isDashboard) document.getElementById(isDashboard ? 'observation-title' : 'hero-title').focus({ preventScroll: true });
+    }
+    window.addEventListener('hashchange', navigate);
+    navigate();
+    window.setInterval(() => {
+      if (dashboardOpen && current?.mode === 'LIVE_DEV_PUBLIC') getState().catch(error => { notice.textContent = String(error); });
+    }, 5000);
+  </script>
+</body>
+</html>

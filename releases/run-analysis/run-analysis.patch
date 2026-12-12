@@ -1,0 +1,565 @@
+--- a/trading-core/services/trading-core/dev/sentinel-profile-watch/dev-service-successor-v1.mjs
++++ b/trading-core/services/trading-core/dev/sentinel-profile-watch/dev-service-successor-v1.mjs
+@@ -318,6 +318,7 @@
+     return { policy, binding, manifestBytes };
+   };
+   return {
++    manualAttemptVersion: 1,
+     isActive: () => running,
+     sharedMeter,
+     compassAuthority: admitted,
+@@ -326,7 +327,9 @@
+       await admitted();
+       return { status: 'PASS' };
+     },
+-    async run() {
++    async run({ trigger = 'SCHEDULE' } = {}) {
++      if (!['MANUAL', 'SCHEDULE'].includes(trigger)) fail('DEV_SERVICE_ROUND_TRIGGER_INVALID');
++      const manual = trigger === 'MANUAL';
+       if (running) fail('ANALYSIS_ALREADY_RUNNING');
+       running = true;
+       try {
+@@ -335,7 +338,8 @@
+         const at = now();
+         const targetCloseAt = new Date(Math.floor(at / M30_MS) * M30_MS).toISOString();
+         const prior = await new ProfileWatchStore(stateDirectory).read();
+-        if (prior.profiles.M30.history.some((round) => round.closeAt === targetCloseAt)) {
++        if (!manual && prior.profiles.M30.history.some((round) => round.closeAt === targetCloseAt
++          && !(round.attemptVersion === 1 && round.trigger === 'MANUAL'))) {
+           return { status: 'DUPLICATE_CLOSED_CANDLE', requests: 0, terminalState: 'COMPLETED' };
+         }
+         const packagePrefixes = [...new Set([policy.packageSha256.slice(0, 12),
+@@ -345,20 +349,24 @@
+           `${prefix}${Date.parse(targetCloseAt).toString(36)}`);
+         const consumed = await ledger.audit(closeAuthorizationIds);
+         if (consumed.some((record) => record.state === 'LEDGER_RECORD_INVALID')) fail('DEV_SERVICE_C06_INVALID');
+-        if (consumed.some((record) => closeAuthorizationIds.includes(record.authorizationId))) {
++        if (!manual && consumed.some((record) => closeAuthorizationIds.includes(record.authorizationId))) {
+           return { status: 'C06_CLOSE_ALREADY_CONSUMED', requests: 0, terminalState: 'INCONCLUSIVE',
+             cursor: prior.cursor };
+         }
+         const roundIndex = prior.cursor;
+         const runId = ids();
+         if (!IDENTIFIER.test(runId)) fail('DEV_SERVICE_RUN_ID_INVALID');
+-        const authorizationId = `svc-${policy.packageSha256.slice(0, 12)}-${Date.parse(targetCloseAt).toString(36)}`;
++        // This namespace cannot collide with any scheduled close authorization.
++        const authorizationId = manual
++          ? `svc-manual-v1-${createHash('sha256').update(runId).digest('hex')}`
++          : `svc-${policy.packageSha256.slice(0, 12)}-${Date.parse(targetCloseAt).toString(36)}`;
++        const attempt = manual ? { schemaVersion: 2, trigger } : { schemaVersion: 1 };
+         const runExpiresAt = Math.min(Number.isSafeInteger(policy.expiresAt) ? policy.expiresAt : Number.MAX_SAFE_INTEGER,
+           at + LIMITS.durationMs);
+-        const grant = { schemaVersion: 1, policyId: policy.policyId, authorizationId, runId,
++        const grant = { ...attempt, policyId: policy.policyId, authorizationId, runId,
+           packageSha256: policy.packageSha256, targetCloseAt, roundIndex,
+           endpoints: policy.endpoints, limits: policy.limits, notBefore: at, expiresAt: runExpiresAt };
+-        const enable = { schemaVersion: 1, policyId: policy.policyId, authorizationId, runId,
++        const enable = { ...attempt, policyId: policy.policyId, authorizationId, runId,
+           enabled: policy.enabled, notBefore: at, expiresAt: runExpiresAt };
+         const policyIdentity = createHash('sha256').update(JSON.stringify(policy)).digest('hex');
+         const verifyRoundBinding = async ({ grant: candidate, enable: enabled, stageBinding,
+@@ -367,7 +375,12 @@
+           if (fresh.policy.policyId !== policy.policyId
+             || createHash('sha256').update(JSON.stringify(fresh.policy)).digest('hex') !== policyIdentity
+             || !exact(candidate, Object.keys(grant))
+-            || !exact(enabled, Object.keys(enable)) || candidate.policyId !== fresh.policy.policyId
++            || !exact(enabled, Object.keys(enable))
++            || candidate.schemaVersion !== attempt.schemaVersion || enabled.schemaVersion !== attempt.schemaVersion
++            || candidate.trigger !== attempt.trigger || enabled.trigger !== attempt.trigger
++            || candidate.notBefore !== at || enabled.notBefore !== at
++            || candidate.expiresAt !== runExpiresAt || enabled.expiresAt !== runExpiresAt
++            || candidate.policyId !== fresh.policy.policyId
+             || candidate.authorizationId !== authorizationId || candidate.runId !== candidateRun
+             || candidateRun !== runId || candidate.packageSha256 !== fresh.policy.packageSha256
+             || candidate.targetCloseAt !== close || close !== targetCloseAt || candidate.roundIndex !== index
+@@ -382,23 +395,26 @@
+             || enabled.authorizationId !== authorizationId || enabled.runId !== runId || enabled.enabled !== true
+             || enabled.notBefore > current || current >= enabled.expiresAt
+             || enabled.expiresAt > candidate.expiresAt || stageBinding.packageSha256 !== fresh.binding.packageSha256
++            || stageBinding.manifestSha256 !== fresh.binding.manifestSha256
+             || createHash('sha256').update(bytes).digest('hex') !== fresh.binding.manifestSha256
+-            || close !== new Date(Math.floor(current / M30_MS) * M30_MS).toISOString()) {
++            || close !== new Date(Math.floor((manual ? candidate.notBefore : current) / M30_MS) * M30_MS).toISOString()) {
+             fail('DEV_SERVICE_ROUND_AUTHORITY_INVALID');
+           }
+         };
+         const verifyActivePolicy = async () => {
+           const fresh = await admitted();
+-          if (fresh.policy.policyId !== policy.policyId) fail('DEV_SERVICE_POLICY_CHANGED');
++          if (createHash('sha256').update(JSON.stringify(fresh.policy)).digest('hex') !== policyIdentity
++            || fresh.binding.packageSha256 !== binding.packageSha256
++            || fresh.binding.manifestSha256 !== binding.manifestSha256) fail('DEV_SERVICE_POLICY_CHANGED');
+         };
+-        return await runCore({ targetCloseAt, runId, stateDirectory, receiptDirectory, now,
++        return await runCore({ targetCloseAt, runId, stateDirectory, receiptDirectory, now, attemptTrigger: trigger,
+           readGrant: async () => { await verifyActivePolicy(); return grant; },
+           readEnable: async () => { await verifyActivePolicy(); return enable; },
+           readStageBinding: async () => (await admitted()).binding,
+           readManifestBytes: async () => (await admitted()).manifestBytes,
+           ledgerFactory, transportFactory: async () => {
+             const upstream = await transportFactory();
+-            return { get: async (path, query, timeout, signal) => {
++            return { offlineMock: upstream.offlineMock === true, get: async (path, query, timeout, signal) => {
+               await sharedMeter.reserve('SENTINEL', publicRequestWeight(path, query));
+               const response = await upstream.get(path, query, timeout, signal);
+               await sharedMeter.observe(response);
+--- a/trading-core/services/trading-core/dev/sentinel-profile-watch/dev-session-r1-ui-successor.mjs
++++ b/trading-core/services/trading-core/dev/sentinel-profile-watch/dev-session-r1-ui-successor.mjs
+@@ -59,7 +59,11 @@
+     ? {lastRound:model.lastRound, rows:model.rows, newCandidates:model.newCandidates ?? [],
+       operationallyActionable:false} : null;
+   if (projected.lastRound?.terminalState === 'INCONCLUSIVE') {
+-    let lastGood=snapshot(previousModel) ?? previousModel?.lastSuccessfulRound ?? null;
++    const failed = projected.lastRound;
++    const isAvailable = (round) => round && (round.closeAt < failed.closeAt
++      || round.closeAt === failed.closeAt && round.finishedAt <= failed.finishedAt);
++    let lastGood = snapshot(previousModel) ?? previousModel?.lastSuccessfulRound ?? null;
++    if (!isAvailable(lastGood?.lastRound)) lastGood = null;
+     if (!lastGood) {
+       // Recovery reads matching, trusted receipt files only and publishes their sanitized projection.
+       const names=(await readdir(privateDirectory)).filter(name=>RECEIPT_NAME.test(name));
+@@ -72,13 +76,16 @@
+       for (const {path} of recent.sort((a,b)=>b.mtime-a.mtime).slice(0,24)) {
+         try {
+           const candidate=await readReceipt(path);
+-          if(candidate.terminalState!=='COMPLETED'||!(candidate.closeAt<projected.lastRound.closeAt))continue;
++          if (candidate.terminalState !== 'COMPLETED'
++            || !isAvailable({ closeAt: candidate.closeAt, finishedAt: candidate.recordedAt })) continue;
+           const next=snapshot(project(candidate));
+-          if(next&&(!lastGood||next.lastRound.closeAt>lastGood.lastRound.closeAt))lastGood=next;
++          if (next && (!lastGood || next.lastRound.closeAt > lastGood.lastRound.closeAt
++            || next.lastRound.closeAt === lastGood.lastRound.closeAt
++              && next.lastRound.finishedAt > lastGood.lastRound.finishedAt)) lastGood = next;
+         }catch{ /* unavailable historical receipts never promote live rows */ }
+       }
+     }
+-    if (lastGood?.lastRound.closeAt < projected.lastRound.closeAt) {
++    if (isAvailable(lastGood?.lastRound)) {
+       projected.lastSuccessfulRound=lastGood;
+       projected.lastGoodCloseAt=lastGood.lastRound.closeAt;
+       const priorRows=lastGood.rows;
+--- a/trading-core/services/trading-core/dev/sentinel-profile-watch/index.html
++++ b/trading-core/services/trading-core/dev/sentinel-profile-watch/index.html
+@@ -220,6 +220,7 @@
+       <div class="actions observation-heading"><h2 id="observation-title" tabindex="-1">Market Observation</h2><label for="profile" class="sr-only">Profile</label><select id="profile"><option value="M30">M30 · pilot</option></select></div>
+       <div class="actions analysis-actions">
+         <button id="refresh" type="button">Run Analysis</button>
++        <span id="manual-analysis-status" role="status"></span>
+         <button id="last-success-toggle" class="cache-button" disabled type="button" aria-pressed="false" aria-describedby="last-success-note">Load Data Cache</button>
+       </div>
+     </div>
+@@ -611,6 +612,7 @@
+       const live = state.mode === 'LIVE_DEV_PUBLIC';
+       const recordedSource = state.source === 'RECORDED_TEST_ROWS' ? 'Recorded test rows' : 'Recorded Binance USD-M';
+       refresh.hidden = recorded;
++      renderManualStatus(state.manualAnalysis);
+       const simulated = state.source === 'SIMULATED_PUBLIC_REST';
+       document.getElementById('simulation-badge').hidden = !simulated;
+       document.getElementById('source-note').textContent = recorded
+@@ -727,10 +729,21 @@
+         item.textContent = `${displayTime(round.closeAt)} · ${statusLabel[round.status] ?? 'Outcome unknown'} · ${changes || (round.closeAt === state.lastRound?.closeAt ? state.lastRound.evaluatedCount + ' of ' + state.lastRound.universeCount + ' pairs evaluated' : 'No pair changes recorded')}`;
+         history.append(item);
+       }
+-      notice.textContent = state.lastRound ? `${statusLabel[state.lastRound.status] ?? 'Outcome unknown'} · ${recorded ? 'Recorded read-only' : (state.lastRound.trigger === 'SCHEDULE' || (state.watchdog?.lastHandledCloseAt === state.lastRound.closeAt && state.watchdog?.lastTrigger === 'SCHEDULE')) ? 'Scheduled analysis' : 'Manual analysis'} · ${state.parameterRevision ?? 'Version unavailable'}${state.lastRound.failureReason ? ` · ${state.lastRound.failureReason}` : ''}${live ? '' : ' · historical evidence only'}` : live && state.preflight?.status === 'BLOCKED'
++      notice.textContent = state.lastRound ? `${statusLabel[state.lastRound.status] ?? 'Outcome unknown'} · ${recorded ? 'Recorded read-only' : (state.lastRound.trigger === 'SCHEDULE' || (state.lastRound.trigger === 'RECORDED' && state.watchdog?.lastHandledCloseAt === state.lastRound.closeAt && state.watchdog?.lastTrigger === 'SCHEDULE')) ? 'Scheduled analysis' : 'Manual analysis'} · ${state.parameterRevision ?? 'Version unavailable'}${state.lastRound.failureReason ? ` · ${state.lastRound.failureReason}` : ''}${live ? '' : ' · historical evidence only'}` : live && state.preflight?.status === 'BLOCKED'
+         ? `Analysis is unavailable · ${readableError(state.preflight.reason)}` : 'Awaiting first observation.';
+     }
+     async function getState() { const response = await fetch(`/api/state?profile=${encodeURIComponent(profile.value)}`); if (!response.ok) throw new Error(`State unavailable (${response.status})`); render(await response.json()); await getCompass().catch(() => renderCompass({ status: 'UNAVAILABLE' })); }
++    const manualAnalysisStatus = document.getElementById('manual-analysis-status');
++    function renderManualStatus(state) {
++      if (!state) { manualAnalysisStatus.textContent = ''; return; }
++      const { running, queued, lastAttempt } = state;
++      const last = lastAttempt && !running && queued === 0
++        ? lastAttempt.terminalState === 'COMPLETED' ? 'Last manual analysis complete.'
++          : `Last manual analysis did not complete${lastAttempt.reason ? ' · ' + readableError(lastAttempt.reason) : ''}.`
++        : '';
++      manualAnalysisStatus.textContent = [running ? 'Manual analysis running.' : '',
++        queued ? `Manual requests queued: ${queued}.` : '', last].filter(Boolean).join(' ');
++    }
+     refresh.addEventListener('click', async () => {
+       refresh.disabled = true;
+       notice.textContent = 'Analysis is running…';
+@@ -738,7 +751,13 @@
+         const response = await fetch(`/api/refresh?profile=${encodeURIComponent(profile.value)}`, { method: 'POST',
+           headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin',
+             'x-sentinel-csrf': document.querySelector('meta[name="sentinel-csrf-token"]').content } });
+-        const data = await response.json(); if (!response.ok) throw new Error(readableError(data.error));
++        const data = await response.json(); if (!response.ok) throw new Error(
++          data.error === 'MANUAL_QUEUE_FULL' ? 'The manual analysis queue is full.' : readableError(data.error));
++        if (response.status === 202) {
++          renderManualStatus(data.manualAnalysis);
++          notice.textContent = 'Manual request accepted.';
++          return;
++        }
+         render(data.state); await getCompass().catch(() => renderCompass({ status: 'UNAVAILABLE' })); notice.textContent += ` · ${data.cycle === 'DUPLICATE_CLOSED_CANDLE' ? 'Current closed candle was already analyzed; no new confirmation was added.' : data.cycle === 'NO_NEW_OBSERVATION' ? 'No new observation' : 'Analysis complete'}`;
+       } catch (error) { notice.textContent = String(error); }
+       finally { refresh.disabled = false; }
+--- a/trading-core/services/trading-core/dev/sentinel-profile-watch/m30-close-watchdog.mjs
++++ b/trading-core/services/trading-core/dev/sentinel-profile-watch/m30-close-watchdog.mjs
+@@ -31,6 +31,8 @@
+     this.#store = store; this.#clock = clock; this.#runRound = runRound;
+     this.#preflight = preflight; this.#isBusy = isBusy; this.#safeError = safeError;
+   }
++
++  isTickActive() { return this.#running; }
+ 
+   setExecutor({ runRound, isBusy }) {
+     if (typeof runRound !== 'function' || typeof isBusy !== 'function') {
+--- a/trading-core/services/trading-core/dev/sentinel-profile-watch/manual-public-r1m3.mjs
++++ b/trading-core/services/trading-core/dev/sentinel-profile-watch/manual-public-r1m3.mjs
+@@ -119,7 +119,10 @@
+   ledgerFactory = () => createPublicAuthorizationLedger(now), transportFactory = nativeTransport,
+   offlineMock = false, softPolicyRevision = null, verifyTerminal = async () => {},
+   verifyTransport = async () => {}, publishReadModel = true,
+-  verifyRoundBinding = verifyManualBinding, maxRounds = 3 } = {}) {
++  verifyRoundBinding = verifyManualBinding, maxRounds = 3, attemptTrigger = null } = {}) {
++  if (attemptTrigger !== null && (maxRounds !== null || verifyRoundBinding === verifyManualBinding
++    || !['MANUAL', 'SCHEDULE'].includes(attemptTrigger))) throw new Error('ROUND_ATTEMPT_CONTRACT_INVALID');
++  const attempt = attemptTrigger === null ? {} : { attemptVersion: 1, trigger: attemptTrigger };
+   if (typeof runId !== 'string' || !RUN_ID.test(runId)) throw new Error('RUN_ID_INVALID');
+   if (maxRounds !== null && (!Number.isSafeInteger(maxRounds) || maxRounds < 1 || maxRounds > 100)
+     || typeof verifyRoundBinding !== 'function') throw new Error('ROUND_POLICY_INVALID');
+@@ -141,14 +144,17 @@
+     || Number.isSafeInteger(maxRounds) && history.length !== prior.cursor) {
+     throw new Error('MANUAL_HISTORY_CURSOR_MISMATCH');
+   }
+-  if (history.some((entry) => entry.closeAt === targetCloseAt)) {
++  if (attemptTrigger === null && history.some((entry) => entry.closeAt === targetCloseAt)) {
+     return { status: 'DUPLICATE_CLOSED_CANDLE', cursor: prior.cursor, requests: 0 };
+   }
+   const fixture = maxRounds === null
+     ? { schemaVersion: 1, profileId: 'M30', identity: FIXTURE_IDENTITY, cycles: [] }
+     : manualPlan(history, targetCloseAt, maxRounds);
+   const closeAt = targetCloseAt;
+-  if (now() < Date.parse(closeAt) || now() >= Date.parse(closeAt) + M30_MS) {
++  const closeMs = Date.parse(closeAt);
++  const manualAttempt = attemptTrigger === 'MANUAL';
++  if (!Number.isSafeInteger(closeMs) || closeMs % M30_MS !== 0 || closeAt !== new Date(closeMs).toISOString()
++    || now() < closeMs || (!manualAttempt && now() >= closeMs + M30_MS)) {
+     throw new Error('LATEST_CLOSED_CANDLE_REQUIRED');
+   }
+   for (const entry of prior.profiles.M30.history) {
+@@ -199,7 +205,7 @@
+       return consumed;
+     }, sourceLabel: offlineMock ? 'SYNTHETIC_PUBLIC_REST' : 'BINANCE_USDM_PUBLIC_REST',wide:grant.limits?.requests===2002, ...(offlineMock?{pace:async()=>{}}:{}) });
+     roundResult = await adapter.run({ authorizationId: grant.authorizationId, evaluatedAt,
+-      absoluteDeadlineAt: Math.min(grant.expiresAt, enable.expires_at), m30RequestLimit: 50,
++      absoluteDeadlineAt: Math.min(grant.expiresAt, enable.expires_at ?? enable.expiresAt), m30RequestLimit: 50,
+       selectShortlist({ eligible, tickers }) {
+         const eligibleSymbols = new Set(eligible.map((item) => item.symbol));
+         return selectFivePairBudget({ tracked: Object.values(trackedPairs).filter((item) => eligibleSymbols.has(item.symbol)),
+@@ -211,22 +217,24 @@
+     return roundResult;
+   };
+   const watch = createProfileWatch({ store, fixture, clock: now, collectCycle,
+-    sourceMode: offlineMock ? 'SIMULATED_PUBLIC_REST' : 'BINANCE_USDM_PUBLIC_REST', softPolicyRevision });
++    sourceMode: offlineMock ? 'SIMULATED_PUBLIC_REST' : 'BINANCE_USDM_PUBLIC_REST', softPolicyRevision,
++    attemptTrigger, attemptCloseAt: manualAttempt ? closeAt : null });
+   let receipt;
+   try {
+-    const cycle = await watch.runCycle('MANUAL', now());
++    const cycle = await watch.runCycle(attemptTrigger ?? 'MANUAL', now());
+     if (!roundResult) return { status: cycle.status, requests: 0 };
+     await verifyTerminal();
+-    const state = await watch.getState(now());
++    const state = await watch.getState(now(), attemptTrigger === null ? null : cycle.attemptState ?? cycle.state);
+     const status = state.lastRound.status;
+     const sourceStatus = roundResult.history[0]?.status;
+     const ledgerComplete = roundResult.ledgerAudit?.some((item) => item.authorizationId === roundResult.authorizationId
+       && item.runId === runId && item.state === sourceStatus);
+     const terminalState = ['SUCCESS_WITH_CANDIDATES', 'SUCCESS_NO_ELIGIBLE_CANDIDATES'].includes(status)
+-      && sourceStatus !== 'COLLECTION_FAILURE' && roundResult.cancellation !== 'INCONCLUSIVE' && ledgerComplete
++      && (attemptTrigger === null ? sourceStatus !== 'COLLECTION_FAILURE'
++        : ['SUCCESS_WITH_CANDIDATES', 'SUCCESS_NO_ELIGIBLE_CANDIDATES'].includes(sourceStatus)) && roundResult.cancellation !== 'INCONCLUSIVE' && ledgerComplete
+       ? 'COMPLETED' : 'INCONCLUSIVE';
+     const recordedAt = now();
+-    receipt = { schemaVersion: 1, runId, authorizationId: roundResult.authorizationId,
++    receipt = { schemaVersion: 1, ...attempt, runId, authorizationId: roundResult.authorizationId,
+       closeAt, roundIndex: prior.cursor, status, terminalState,
+       universeCount: state.lastRound.universeCount,
+       evaluatedCount: state.lastRound.evaluatedCount,
+@@ -261,7 +269,7 @@
+       ? 'PIPELINE_' + error.message : /^DEV_SESSION_(?:REVOKED|UNAVAILABLE_EXPIRED_OR_REVOKED|HOST_CONDITION_UNVERIFIED|HOST_RESOURCES_INSUFFICIENT)$/.test(error?.message)
+         ? error.message : 'PIPELINE_EXCEPTION';
+     const recordedAt = now();
+-    receipt = { schemaVersion: 1, runId, authorizationId: admittedAuthorizationId,
++    receipt = { schemaVersion: 1, ...attempt, runId, authorizationId: admittedAuthorizationId,
+       closeAt, candleCloseAt: closeAt, candleAgeMs: recordedAt - Date.parse(closeAt),
+       roundIndex: prior.cursor, status: 'PIPELINE_FAILURE', terminalState: 'INCONCLUSIVE',
+       requests: roundResult?.requests ?? observedRequests,
+--- a/trading-core/services/trading-core/dev/sentinel-profile-watch/profile-watch.mjs
++++ b/trading-core/services/trading-core/dev/sentinel-profile-watch/profile-watch.mjs
+@@ -160,15 +160,16 @@
+   }
+ }
+ 
+-function updatePair(previous, row, profileId, closeAt, now, softPolicy = false, wickCeiling = M30_DEV_WICK_CEILING) {
++function updatePair(previous, row, profileId, closeAt, now, softPolicy = false, wickCeiling = M30_DEV_WICK_CEILING, refreshWideClose = false) {
+   const pair = previous ?? { symbol: row.symbol, profileId, discoveredAt: closeAt,
+     votes: [], state: 'WATCH', everEligible: false, degradationStreak: 0 };
+   const priorState = pair.state;
+   const priorObservedAt = pair.lastObservedAt ?? null;
+   const closeMs = Date.parse(closeAt);
+-  if (pair.lastCycleAt && Date.parse(pair.lastCycleAt) >= closeMs) return pair;
++  if (pair.lastCycleAt && (Date.parse(pair.lastCycleAt) > closeMs
++    || (Date.parse(pair.lastCycleAt) === closeMs && !(refreshWideClose && row.wideChecks)))) return pair;
+   const duplicate = pair.votes.some((vote) => vote.id === voteIdentity(profileId, row.symbol, closeAt));
+-  if (duplicate) return pair;
++  if (duplicate && !(refreshWideClose && row.wideChecks)) return pair;
+   const reasons = row.reasons ?? [];
+   const unavailable = reasons.some((reason) => reason.startsWith('data:') || reason.startsWith('candles:'));
+   const critical = reasons.some((reason) => reason.startsWith('liquidity:window-filter-failed')
+@@ -291,8 +292,9 @@
+   return pair;
+ }
+ 
+-function markUnavailable(pair, closeAt, reason, now, softPolicy = false) {
+-  if (pair.lastCycleAt && Date.parse(pair.lastCycleAt) >= Date.parse(closeAt)) return;
++function markUnavailable(pair, closeAt, reason, now, softPolicy = false, refreshWideClose = false) {
++  if (pair.lastCycleAt && (Date.parse(pair.lastCycleAt) > Date.parse(closeAt)
++    || (pair.lastCycleAt === closeAt && !refreshWideClose))) return;
+   pair.state = 'STALE';
+   pair.change = 'DADOS_INSUFICIENTES';
+   pair.freshness = 'UNAVAILABLE';
+@@ -312,7 +314,12 @@
+ 
+ export function createProfileWatch({ store, fixture, clock = Date.now, evaluate = runOfflineSelection,
+   sourceFactory = null, collectCycle = null, sourceMode: requestedSourceMode = null,
+-  softPolicyRevision = null, softWickCeiling = M30_DEV_WICK_CEILING } = {}) {
++  softPolicyRevision = null, softWickCeiling = M30_DEV_WICK_CEILING, attemptTrigger = null, attemptCloseAt = null } = {}) {
++  const versioned = attemptTrigger !== null;
++  if (versioned && (!collectCycle || !['MANUAL', 'SCHEDULE'].includes(attemptTrigger))) {
++    throw new Error('ROUND_ATTEMPT_CONTRACT_INVALID');
++  }
++  if (attemptCloseAt !== null && attemptTrigger !== 'MANUAL') throw new Error('ROUND_ATTEMPT_CONTRACT_INVALID');
+   if (softPolicyRevision !== null && softPolicyRevision !== M30_DEV_SOFT_POLICY) throw new Error('SOFT_POLICY_VERSION_INVALID');
+   if (!Number.isFinite(softWickCeiling) || softWickCeiling < 0 || softWickCeiling > 1) throw new Error('SOFT_WICK_CEILING_INVALID');
+   const softPolicy = softPolicyRevision === M30_DEV_SOFT_POLICY;
+@@ -347,8 +354,8 @@
+     }
+   }
+ 
+-  async function getState(now = clock()) {
+-    const state = await store.read();
++  async function getState(now = clock(), attemptState = null) {
++    const state = attemptState ?? await store.read();
+     verifyFixture(state);
+     const profile = state.profiles.M30;
+     const next = fixture.cycles[state.cursor] ?? null;
+@@ -376,15 +383,18 @@
+   async function runCycle(trigger = 'MANUAL', at = clock()) {
+     return store.cycle(async (state) => {
+       verifyFixture(state);
++      if (versioned && trigger !== attemptTrigger) throw new Error('ROUND_ATTEMPT_CONTRACT_INVALID');
++      const original = versioned ? structuredClone(state) : null;
+       if (state.haltReason) throw new Error('WATCH_PROGRESS_HALTED');
+       const plan = collectCycle
+-        ? { closeAt: new Date(Math.floor(at / M30_MS) * M30_MS).toISOString(), discover: [] }
++        ? { closeAt: attemptCloseAt ?? new Date(Math.floor(at / M30_MS) * M30_MS).toISOString(), discover: [] }
+         : fixture.cycles[state.cursor];
+       if (!plan) return { changed: false, status: 'NO_NEW_OBSERVATION', state };
+       const closeMs = Date.parse(plan.closeAt);
+       if (at < closeMs) return { changed: false, status: 'NOT_DUE', state };
+       const profile = state.profiles.M30;
+-      if (profile.lastRound && closeMs <= Date.parse(profile.lastRound.closeAt)) {
++      const repeatedClose = profile.lastRound?.closeAt === plan.closeAt;
++      if (profile.lastRound && (closeMs < Date.parse(profile.lastRound.closeAt) || repeatedClose && !versioned)) {
+         throw new Error('CLOSE_TIME_NOT_INCREASING');
+       }
+       const tracked = Object.keys(profile.pairs);
+@@ -411,6 +421,9 @@
+       const symbols = [...new Set([...(collectionFailed && collectCycle ? [] : selected), ...tracked])].sort();
+       if (symbols.length > MAX_PAIRS) throw new Error('TRACKED_PAIR_BUDGET_EXCEEDED');
+       const observation = result.history[0];
++      const wide = result.parameterRevision === 'M30_VOLUME_UNIVERSE_DEV_V2';
++      const refreshWideClose = versioned && repeatedClose && wide;
++      if (versioned && !collectionFailed && !wide) throw new Error('ROUND_ATTEMPT_WRONG_PROFILE');
+       if (observation?.rows?.length && observation.candleCutoffAt !== plan.closeAt) {
+         throw new Error('CANDLE_CUTOFF_IDENTITY_MISMATCH');
+       }
+@@ -423,7 +436,7 @@
+         for (const row of observation?.rows ?? []) {
+           if (!symbols.includes(row.symbol) || evaluated.has(row.symbol)) throw new Error('EVALUATION_IDENTITY_INVALID');
+           evaluated.add(row.symbol);
+-          profile.pairs[row.symbol] = updatePair(profile.pairs[row.symbol], row, M30_PROFILE, plan.closeAt, now, softPolicy, softWickCeiling);
++          profile.pairs[row.symbol] = updatePair(profile.pairs[row.symbol], row, M30_PROFILE, plan.closeAt, now, softPolicy, softWickCeiling, refreshWideClose);
+         }
+       }
+       const skipped = new Map((result.allocation?.skipped ?? []).map((item) => [item.symbol, item]));
+@@ -440,9 +453,8 @@
+         markUnavailable(profile.pairs[symbol], plan.closeAt,
+           failed ? observation?.status === 'CANCELLATION_INCONCLUSIVE'
+             ? 'collection:cancellation-inconclusive' : 'collection:failure'
+-            : skipped.has(symbol) ? 'budget:not-reevaluated' : 'data:not-collected', now, softPolicy);
+-      }
+-      const wide=result.parameterRevision==='M30_VOLUME_UNIVERSE_DEV_V2';
++            : skipped.has(symbol) ? 'budget:not-reevaluated' : 'data:not-collected', now, softPolicy, refreshWideClose);
++      }
+       const newCandidates=wide?symbols.filter(symbol=>profile.pairs[symbol]?.state==='WATCH'
+         &&profile.pairs[symbol]?.confirmations===1&&evaluated.has(symbol))
+         :[...new Set(discovered.filter((symbol) => !before.has(symbol)
+@@ -477,6 +489,7 @@
+         unavailable, excluded, baseExcluded };
+       if (softPolicy) { profile.softPolicyRevision = softPolicyRevision; profile.softWickCeiling = softWickCeiling; }
+       profile.lastRound = { profileId: M30_PROFILE, closeAt: plan.closeAt, trigger,
++        ...(versioned ? { attemptVersion: 1 } : {}),
+         ...(softPolicy ? { softPolicyRevision, softWickCeiling } : {}),
+         runId: result.runId ?? null, authorizationId: result.authorizationId ?? null,
+         status: publishedStatus, sourceEvaluationStatus: observation?.status ?? 'COLLECTION_FAILURE',
+@@ -486,7 +499,23 @@
+         universeCount: collectCycle ? new Set([...discovered, ...tracked]).size : symbols.length, coverage,
+         evaluatedCount: observation?.coverage?.evaluatedCount ?? 0,
+         newCandidates, finishedAt: now };
++      if (versioned) {
++        const ledgerComplete = result.ledgerAudit?.some((record) => record.authorizationId === result.authorizationId
++          && record.runId === result.runId && record.state === observation?.status);
++        const completed = !failed && ['SUCCESS_WITH_CANDIDATES', 'SUCCESS_NO_ELIGIBLE_CANDIDATES'].includes(publishedStatus)
++          && ['SUCCESS_WITH_CANDIDATES', 'SUCCESS_NO_ELIGIBLE_CANDIDATES'].includes(observation?.status)
++          && result.cancellation !== 'INCONCLUSIVE' && ledgerComplete;
++        if (!completed && (attemptTrigger === 'MANUAL' || repeatedClose)) {
++          if (result.cancellation === 'INCONCLUSIVE' || observation?.status === 'CANCELLATION_INCONCLUSIVE') {
++            // Commit only the durable halt. Keep the unsuccessful attempt in its own receipt.
++            return { changed: true, status: publishedStatus,
++              state: { ...original, haltReason: 'CANCELLATION_INCONCLUSIVE' }, attemptState: state };
++          }
++          return { changed: false, status: publishedStatus, state: original, attemptState: state };
++        }
++      }
+       const { coverage: detailedCoverage, ...roundSummary } = profile.lastRound;
++      if (repeatedClose) profile.history = profile.history.filter((round) => round.closeAt !== plan.closeAt);
+       profile.history.push({ ...roundSummary, coverage: detailedCoverage,
+         changes: [...evaluated].map((symbol) => ({ symbol, state: profile.pairs[symbol].state,
+           change: profile.pairs[symbol].change, confirmations: profile.pairs[symbol].confirmations })) });
+@@ -500,7 +529,7 @@
+       }
+       state.fixtureIdentity = fixtureIdentity;
+       state.source = sourceMode;
+-      state.cursor += 1;
++      if (!repeatedClose) state.cursor += 1;
+       return { changed: true, status: profile.lastRound.status, state };
+     });
+   }
+--- a/trading-core/services/trading-core/dev/sentinel-profile-watch/receipt-read-model.mjs
++++ b/trading-core/services/trading-core/dev/sentinel-profile-watch/receipt-read-model.mjs
+@@ -75,6 +75,11 @@
+     || receipt.profileState.length > 1000 || !['COMPLETED', 'INCONCLUSIVE'].includes(receipt.terminalState)) {
+     invalid('R1M3_RECEIPT_INVALID');
+   }
++  const hasAttempt = receipt.attemptVersion !== undefined;
++  if (hasAttempt && (receipt.attemptVersion !== 1 || !['MANUAL', 'SCHEDULE'].includes(receipt.trigger))) {
++    invalid('R1M3_ATTEMPT_CONTRACT_INVALID');
++  }
++  const trigger = hasAttempt ? receipt.trigger : 'RECORDED';
+   const collectedAt = TIME(receipt.marketCollectedAt) ? receipt.marketCollectedAt : null;
+   const tickers = new Map();
+   const observations = Array.isArray(receipt.ticker24hObservations) && receipt.ticker24hObservations.length <= 1000
+@@ -146,9 +151,9 @@
+     lastRound: { closeAt: receipt.closeAt, collectedAt, finishedAt: receipt.recordedAt,
+       status: outcome, terminalState: receipt.terminalState,
+       evaluatedCount: receipt.evaluatedCount, universeCount: symbols?.length ?? receipt.universeCount,
+-      trigger: 'RECORDED', sourceEvaluationStatus: receipt.status,
++      trigger, sourceEvaluationStatus: receipt.status,
+       ...(failureReason ? { failureReason } : {}) },
+-    history: [{ closeAt: receipt.closeAt, status: outcome, changes: [] }] };
++    history: [{ closeAt: receipt.closeAt, ...(hasAttempt ? { trigger } : {}), status: outcome, changes: [] }] };
+ }
+ 
+ export async function writeReadModel(outputPath, model) {
+--- a/trading-core/services/trading-core/dev/sentinel-profile-watch/server.mjs
++++ b/trading-core/services/trading-core/dev/sentinel-profile-watch/server.mjs
+@@ -76,7 +76,15 @@
+   const watch = !readModelPath ? createProfileWatch({ store, fixture, clock, softPolicyRevision }) : null;
+   const readModel = async () => {
+     let value;
+-    try { value = await readReceiptFile(readModelPath); }
++    try {
++      try { value = await readReceiptFile(readModelPath); }
++      catch (error) {
++        // A queued manual round may replace the model while the UI is polling.
++        // Verify the new file from the beginning if its identity changed.
++        if (liveController?.manualAttemptVersion !== 1 || error?.message !== 'RECEIPT_FILE_CHANGED') throw error;
++        value = await readReceiptFile(readModelPath);
++      }
++    }
+     catch (error) {
+       if (liveController && error?.code === 'ENOENT') return { schemaVersion: 1, readModelVersion: 1,
+         mode: 'LIVE_DEV_PUBLIC', source: liveSource, operationallyActionable: false,
+@@ -112,6 +120,34 @@
+     [route, { type, data: await readFile(join(here, 'assets', filename)) }])));
+   let scheduleFailure = null;
+   let liveRunActive = false;
++  const versionedManual = liveController?.manualAttemptVersion === 1;
++  const manualQueue = [];
++  const queueCapacity = 8;
++  let manualActive = false;
++  let lastManualAttempt = null;
++  let drainTimer = null;
++  let closing = false;
++  const manualStatus = () => ({ running: manualActive, queued: manualQueue.length, lastAttempt: lastManualAttempt });
++  const scheduleDrain = () => {
++    if (drainTimer !== null || closing || manualQueue.length === 0) return;
++    drainTimer = setTimeout(() => {
++      drainTimer = null;
++      if (liveRunActive || watchdog?.isTickActive?.()) return scheduleDrain();
++      manualActive = true;
++      manualQueue.shift();
++      void runLiveRound('MANUAL').then((result) => {
++        lastManualAttempt = { status: result.status, terminalState: result.terminalState ?? null,
++          closeAt: result.receipt?.closeAt ?? null, finishedAt: new Date(clock()).toISOString() };
++      }, (error) => {
++        lastManualAttempt = { status: 'FAILED', reason: safeDevServiceError(error),
++          closeAt: null, terminalState: 'INCONCLUSIVE', finishedAt: new Date(clock()).toISOString() };
++      }).finally(() => {
++        manualActive = false;
++        scheduleDrain();
++      });
++    }, 25);
++    drainTimer.unref();
++  };
+   const server = createServer(async (request, response) => {
+     const url = new URL(request.url, 'http://127.0.0.1');
+     const send = (code, value) => {
+@@ -142,7 +178,8 @@
+         const current = readModelPath ? await readModel() : { ...await watch.getState(), scheduleFailure };
+         if (watchdog) current.watchdog = await watchdog.snapshot();
+         send(200, liveController ? { ...current, mode: 'LIVE_DEV_PUBLIC', source: liveSource,
+-          operationallyActionable: false, preflight: initialPreflight } : current);
++          operationallyActionable: false, preflight: initialPreflight,
++          ...(versionedManual ? { manualAnalysis: manualStatus() } : {}) } : current);
+       } else if (request.method === 'GET' && url.pathname === '/api/compass') {
+         if (url.searchParams.get('profile') !== 'M30') return send(400, { error: 'PROFILE_NOT_AVAILABLE' });
+         const current = readModelPath ? await readModel() : { ...await watch.getState(), scheduleFailure };
+@@ -159,6 +196,12 @@
+         if (request.headers['transfer-encoding']
+           || request.headers['content-length'] && request.headers['content-length'] !== '0') {
+           return send(400, { error: 'REQUEST_BODY_NOT_ALLOWED' });
++        }
++        if (versionedManual) {
++          if (closing || manualQueue.length >= queueCapacity) return send(429, { error: 'MANUAL_QUEUE_FULL' });
++          manualQueue.push(true);
++          scheduleDrain();
++          return send(202, { cycle: 'QUEUED', manualAnalysis: manualStatus() });
+         }
+         if (liveController) {
+           const result = await runLiveRound('MANUAL');
+@@ -199,9 +242,9 @@
+     try {
+       // Both manual and scheduled work share one lock and the same controller/store/C06 path.
+       await liveController.preflight();
+-      const result = await liveController.run();
++      const result = await liveController.run(versionedManual ? { trigger } : undefined);
+       if (result.receiptPath) await publishLiveReceipt(result.receiptPath);
+-      if (trigger === 'MANUAL' && watchdog) {
++      if (trigger === 'MANUAL' && watchdog && !versionedManual) {
+         const handled = Boolean(result.receiptPath) || ['DUPLICATE_CLOSED_CANDLE', 'NO_NEW_OBSERVATION',
+           'C06_CLOSE_ALREADY_CONSUMED'].includes(result.status);
+         await watchdog.noteManual(latestClose, result.status, handled);
+@@ -239,7 +282,7 @@
+     }, scheduleIntervalMs);
+   }
+   return { server, watch, fixture, watchdog, address: `http://127.0.0.1:${server.address().port}`,
+-    close: async () => { if (timer) clearInterval(timer); if (compassTimer) clearInterval(compassTimer);
++    close: async () => { closing = true; if (drainTimer !== null) clearTimeout(drainTimer); if (timer) clearInterval(timer); if (compassTimer) clearInterval(compassTimer);
+       watchdog?.stop(); await new Promise((done) => server.close(done)); } };
+ }
+ 

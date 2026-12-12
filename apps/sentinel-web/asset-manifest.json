@@ -1,0 +1,22 @@
+{
+  "sourcePackageSha256": "c886743800a776e05e3c5b8eadd38c4a17ee78d6260ab09a76e576d18676ed2b",
+  "sourceManifestSha256": "09490d38a3038b32888dd2c198681187c127ad28c4ecf55d74dc62a3a8641373",
+  "assets": [
+    {
+      "name": "Inter-OFL.txt",
+      "sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+    },
+    {
+      "name": "favicon.png",
+      "sha256": "7409b042afc7e47ef71a30c178e39ff4d0cc30e9297548ee64b62cf0983d601d"
+    },
+    {
+      "name": "inter-roman-latin.woff2",
+      "sha256": "f7ab715caa2c78facb4334b211c81ee66f037cf9c99ca3f24acd543e84a93278"
+    },
+    {
+      "name": "sentinel-optical-unit.webp",
+      "sha256": "deb213a474c101b2e209460134d93e080608a6d9dce842e1db44ac15ec583939"
+    }
+  ]
+}
