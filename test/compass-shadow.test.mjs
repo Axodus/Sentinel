@@ -357,3 +357,20 @@ test('M30 WebSocket and REST repair agree on identical closed bars and cutoff',a
   assert.equal(x.m5CloseAt,y.m5CloseAt);assert.equal(x.m30CloseAt,y.m30CloseAt);
   assert.equal(a.requests.length,2);assert.equal(b.requests.length,3);
 });
+
+test('missing closed M30 remains unavailable until one metered repair',async t=>{
+  const {app,time,clock,socket,requests}=await setup(t);
+  await app.repair();
+  for(const n of [0,1,2]) {time.now=target+n*M5+200;await socket.send(frame(symbol,target+n*M5));}
+  const boundary=cutoff(target,M30)+M30;
+  time.now=boundary+200;await socket.send(frame(symbol,boundary));
+  time.now=boundary+1100;await app.update(universe(clock(),[symbol]));
+  assert.equal(app.view().covered,0);
+  assert.equal(app.view().results[0].reasons[0],'M30_PENDING');
+  const before=requests.length;
+  await app.repair();
+  assert.equal(requests.length,before+1);
+  assert.equal(requests.at(-1).interval,'30m');
+  assert.equal(requests.at(-1).limit,'1');
+  assert.equal(app.view().covered,1);
+});
