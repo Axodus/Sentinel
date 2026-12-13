@@ -272,7 +272,7 @@ export function createDevServiceController({ readPolicy = null,
   c06Directory = SERVICE_PATHS.c06, attemptsDirectory = SERVICE_PATHS.attempts,
   ledgerFactory = () => createAuthorizationLedger(c06Directory, now),
   transportFactory = nativeTransport, runCore = runManualCore, offlineMock = false, testRoot = null,
-  verifyUnit = verifyRuntime, sharedMeterFactory = null } = {}) {
+  verifyUnit = verifyRuntime, sharedMeterFactory = null, tickerCaptureFactory = null } = {}) {
   if (testRoot !== null && (!offlineMock || typeof testRoot !== 'string' || !testRoot.startsWith('/') || testRoot === '/')) {
     fail('DEV_SERVICE_TEST_ROOT_FORBIDDEN');
   }
@@ -404,7 +404,7 @@ export function createDevServiceController({ readPolicy = null,
               await sharedMeter.observe(response);
               return response;
             } };
-          }, offlineMock, softPolicyRevision: M30_DEV_SOFT_POLICY,
+          }, offlineMock, tickerCaptureFactory, softPolicyRevision: M30_DEV_SOFT_POLICY,
           verifyRoundBinding, verifyTerminal: verifyActivePolicy, verifyTransport: verifyActivePolicy,
           maxRounds: Number.isSafeInteger(policy.maxRounds) ? policy.maxRounds : null, publishReadModel: false });
       } finally { running = false; }
