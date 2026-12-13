@@ -116,7 +116,7 @@ export async function runManualCore({ targetCloseAt, runId, stateDirectory, rece
   ledgerFactory = () => createPublicAuthorizationLedger(now), transportFactory = nativeTransport,
   offlineMock = false, softPolicyRevision = null, verifyTerminal = async () => {},
   verifyTransport = async () => {}, publishReadModel = true,
-  verifyRoundBinding = verifyManualBinding, maxRounds = 3 } = {}) {
+  verifyRoundBinding = verifyManualBinding, maxRounds = 3, tickerCaptureFactory = null } = {}) {
   if (typeof runId !== 'string' || !RUN_ID.test(runId)) throw new Error('RUN_ID_INVALID');
   if (maxRounds !== null && (!Number.isSafeInteger(maxRounds) || maxRounds < 1 || maxRounds > 100)
     || typeof verifyRoundBinding !== 'function') throw new Error('ROUND_POLICY_INVALID');
@@ -191,7 +191,9 @@ export async function runManualCore({ targetCloseAt, runId, stateDirectory, rece
         throw error;
       }
     } };
-    const adapter = createBoundedPublicRound({ transport: guarded, now, consumeAuthorization: async (id) => {
+    const collectorTransport = tickerCaptureFactory ? tickerCaptureFactory(guarded, evaluatedAt, now) : guarded;
+    if (!collectorTransport || typeof collectorTransport.get !== 'function') throw new Error('TICKER_CAPTURE_INVALID');
+    const adapter = createBoundedPublicRound({ transport: collectorTransport, now, consumeAuthorization: async (id) => {
       if (id !== grant.authorizationId) throw new Error('ROUND_AUTHORITY_ID_MISMATCH');
       return consumed;
     }, sourceLabel: offlineMock ? 'SYNTHETIC_PUBLIC_REST' : 'BINANCE_USDM_PUBLIC_REST',wide:grant.limits?.requests===2002, ...(offlineMock?{pace:async()=>{}}:{}) });
