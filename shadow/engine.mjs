@@ -1,5 +1,6 @@
 import { M5, M30, cutoff, fromKline, finalFrame, iso, symbolOK, check } from './bars.mjs';
 import { acceptM30, snapshotKey } from './m30-evidence.mjs';
+import { watchEvidence } from './watch-evidence.mjs';
 import { projectCompass } from '../releases/compass-hot-v03/overlay/bridge.mjs';
 
 const end = rows => Date.parse(rows.at(-1)?.closeAt) || 0;
@@ -215,7 +216,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
       cursor = (start+i+1)%symbols.length;
     }
   }
-  return { update, view, reconnect, pauseForSentinel() { request?.abort(); },
+  return { update, view, watchEvidence() { return watchEvidence(snapshot, Object.fromEntries([...series].map(([k,v])=>[k,{m5:v.m5,m30:v.m30}])), clock()); }, reconnect, pauseForSentinel() { request?.abort(); },
     repair() { return repairJob ??= reconcile().finally(()=>{ repairJob=null; }); },
     async close() {
       ++generation; ++connection; request?.abort(); session?.close();
