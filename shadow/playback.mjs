@@ -1,5 +1,6 @@
 import { createBoundedPublicRound } from '../runtime/r1/trading-core/services/trading-core/scripts/asset-selection-public-adapter-r1m3.mjs';
 import { captureM30 } from './m30-evidence.mjs';
+import { m30KlineSource } from './m30-kline-source.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { webSocketTransport } from './websocket.mjs';
@@ -51,7 +52,8 @@ export async function m30Handoff(at,symbols=pairs,options={}) {
       default: throw Error('UNEXPECTED_PATH');
     }
   }};
-  const tap=captureM30(synthetic,at,clock);
+  const source=options.source?.(synthetic,clock) ?? synthetic;
+  const tap=captureM30(source,at,clock);
   const adapter=createBoundedPublicRound({wide:true,transport:tap.transport,now:clock,
     consumeAuthorization:async()=>{},sourceLabel:'SYNTHETIC_PUBLIC_REST',pace:async()=>{}});
   const result=await adapter.run({authorizationId:'fixture-only',evaluatedAt:at});

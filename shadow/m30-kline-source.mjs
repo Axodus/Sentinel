@@ -1,29 +1,22 @@
-// Synthetic shadow adapter. Admission, metering and non-kline inputs remain with Sentinel.
-import {M30,finalFrame,iso,check} from './bars.mjs';
+// Optional in-memory closed-candle source for the isolated wide collector.
+import {M30,finalFrame,iso,check,symbolOK} from './bars.mjs';
 export function m30KlineSource({transport,clock}) {
- const finals=new Map();
+ const cache=new Map();
+ const put=(symbol,end,row,at)=>{if(!cache.has(symbol))cache.set(symbol,new Map());const series=cache.get(symbol);series.set(end,{row,at});while(series.size>96)series.delete(Math.min(...series.keys()));while(cache.size>1000)cache.delete(cache.keys().next().value);};
  return {
-  receive(raw){
-   try {const {symbol,bar}=finalFrame(raw,clock(),M30);const key=symbol+':'+bar.closeAt;if(finals.has(key))return false;while(finals.size>=2000)finals.delete(finals.keys().next().value);finals.set(key,bar);return true;}catch{return false;}
-  },
+  receive(raw){try {const event=JSON.parse(raw), k=(event.data??event).k,{symbol,bar}=finalFrame(raw,clock(),M30),end=Date.parse(bar.closeAt);if(cache.get(symbol)?.has(end))return false;put(symbol,end,[k.t,k.o,k.h,k.l,k.c,k.v,k.T,k.q,k.n,k.V,k.Q],clock());return true;}catch{return false;}},
   async get(path,query,timeout,signal){
-   if(path!=='/fapi/v1/klines'||query.interval!=='30m'||query.limit!==12)return transport.get(path,query,timeout,signal);
-   const end=Number(query.endTime)+1;check(Number.isSafeInteger(end)&&end%M30===0&&end<=clock());
-   // The current collector requires twelve contiguous closed candles. One WS
-   // close alone cannot replace that window; preserve the existing metered GET.
+   if(path!=='/fapi/v1/klines'||query.interval!=='30m'||Number(query.limit)!==12)return transport.get(path,query,timeout,signal);
+   const end=Number(query.endTime)+1;check(symbolOK(query.symbol)&&Number.isSafeInteger(end)&&end%M30===0&&end<=clock());
+   if(signal?.aborted)throw Error('ABORTED');
+   const series=cache.get(query.symbol),entries=Array.from({length:12},(_,i)=>series?.get(end-(11-i)*M30));
+   if(entries.every(x=>x && x.at<=clock()))return {status:200,json:async()=>structuredClone(entries.map(x=>x.row))};
    const response=await transport.get(path,query,timeout,signal);
-   return {status:response.status,async json(){
-    const rows=await response.json();const receivedAt=clock();
-    const last=finals.get(query.symbol+':'+iso(end));
-    if(response.status!==200||!Array.isArray(rows)||rows.length!==12||!last)return rows;
-    const row=rows.at(-1);
-    if(!Array.isArray(row)||row[6]!==end-1)return rows;
-    // Compare rather than silently substituting divergent source data.
-    const equal=[1,2,3,4,5,7].every((index,i)=>Number(row[index])===[last.open,last.high,last.low,last.close,last.baseVolume,last.quoteVolume][i]);
-    if(equal)finals.set(query.symbol+':'+iso(end),{...last,verifiedAt:receivedAt});
+   return {status:response.status,async json(){const rows=await response.json(),at=clock();
+    if(response.status===200&&Array.isArray(rows)&&rows.length===12&&rows.every((r,i)=>Array.isArray(r)&&r[0]===end-(12-i)*M30&&r[6]===end-(11-i)*M30-1))for(const r of rows)put(query.symbol,r[6]+1,structuredClone(r),at);
     return rows;
    }};
   },
-  evidence(symbol,end){return finals.get(symbol+':'+iso(end))??null;}
+  evidence(symbol,end){return cache.get(symbol)?.get(end)??null;}
  };
 }
