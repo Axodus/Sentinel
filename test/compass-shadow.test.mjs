@@ -374,3 +374,22 @@ test('missing closed M30 remains unavailable until one metered repair',async t=>
   assert.equal(requests.at(-1).limit,'1');
   assert.equal(app.view().covered,1);
 });
+
+test('isolated producer snapshot carries WATCH to eligible with a warmed M5 and baseline parity',async t=>{
+ const {produce}=await import('../shadow/isolated-snapshot.mjs');
+ const dir=await mkdtemp(join(tmpdir(),'sentinel-producer-'));t.after(()=>rm(dir,{recursive:true}));
+ const sim=await setup(t);await sim.app.repair();
+ const previous=cutoff(target,M30);
+ const watch=await produce({directory:dir,closeAt:previous,symbols:[symbol],alter:(_result,receipt)=>{receipt.profileState[0].state='WATCH';}});
+ await sim.app.update(watch.state,watch.handoff);assert.equal(sim.app.view().eligible,0);
+ for(const n of [0,1,2,3]){sim.time.now=target+n*M5+200;await sim.socket.send(frame(symbol,target+n*M5));}
+ const end=cutoff(target,M30)+M30;sim.time.now=end+2000;
+ const produced=await produce({directory:dir,closeAt:end,symbols:[symbol]});
+ const baseline=await m30Handoff(end,[symbol]);
+ assert.equal(produced.state.lastRound.closeAt,baseline.state.lastRound.closeAt);
+ assert.deepEqual(produced.state.rows,baseline.state.rows);
+ await sim.app.update(produced.state,produced.handoff);
+ const first=sim.app.view().results[0];assert.notEqual(first.state,'UNKNOWN');
+ await sim.app.update(baseline.state,baseline.handoff);
+ const second=sim.app.view().results[0];assert.equal(first.state,second.state);assert.deepEqual(first.reasons,second.reasons);
+});
