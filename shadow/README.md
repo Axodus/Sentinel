@@ -1,0 +1,133 @@
+# Compass M5 shadow • synthetic playback
+
+This executable exercises a candidate evidence path on loopback. It never
+opens an exchange WebSocket or queries the running Sentinel. All instruments,
+candles, eligibility and exchange event times are synthetic. No keys or
+installation are needed. Node 22 and system Python 3 are used.
+
+From the repository root:
+
+```bash
+/usr/bin/node shadow/demo.mjs
+```
+
+Open http://127.0.0.1:4182/app. The demonstration starts with 42 warm pairs.
+Five seconds after startup the clock advances to the next M5 boundary.
+Each final frame updates one row. The demo paces delivery for visibility.
+It deliberately stops emitting finals after this burst. After five minutes
+the table must lose coverage. Stop with Ctrl+C. The disposable cache is
+removed on exit. The restart test supplies the same private cache directory
+to two independent engine instances.
+
+- GET /api/compass returns the current read model. Source is SYNTHETIC_SHADOW.
+- GET /api/events streams an initial snapshot, individual row updates with
+  a changed symbol and periodic full snapshots. There is no write route.
+- Age starts at local receipt. The dashboard displays the time to server
+  publication; the benchmark independently measures delivery to a client
+  and the browser. A disconnected or silent feed clears the table.
+
+## Reproduction and measurement
+
+```bash
+bash shadow/verify.sh
+```
+
+The browser benchmark requires Linux unprivileged user/network namespaces,
+iproute2 and the installed Chrome binary at /opt/google/chrome/chrome. It
+runs in a disposable loopback-only namespace with a temporary browser
+profile and a local debugging pipe. No host route is changed. Run
+`bash shadow/bench.sh` for the benchmark alone.
+
+The accelerated prewarm starts at 13:00:10 UTC on a synthetic clock with
+ten-second service ticks. At 13:15 UTC the benchmark releases 42 final
+frames in one burst after an injected 250 ms delay. Wall time is measured
+from JS receipt through validation, cache fsync, the unchanged v0.3
+classifier and incremental publication. API delivery ends when an independent
+HTTP event-stream consumer parses the row. UI delivery ends at the first
+Chrome requestAnimationFrame observing the updated DOM, not physical
+display scanout. Quantiles use nearest rank. A second HTTP client checks
+the full snapshot, and the benchmark checks all DOM states and expiry.
+
+The REST comparison runs the untouched release provider on the same synthetic
+market in a separate counterfactual simulation. Its clock advances by ten
+seconds per tick; network round-trip time is zero. REST measurements
+describe availability of evidence under quota, not live API or UI latency.
+Both simulations use the repository's V1 meter on separate disposable
+journals. They never run parallel consumption against a live budget.
+The existing 10 Compass weight/minute, 6 calls/tick, 1,200 aggregate,
+200 Sentinel reserve, global circuit and Sentinel priority apply.
+The production PAPER_M1 journal is neither opened nor modified.
+
+## Data contract and cutoffs
+
+- Inject a WebSocket factory into webSocketTransport. The only subscription
+  names are lowercase USD-M symbols with @kline_5m. The playback injects
+  socket callbacks without a URL or external dialer. Unexpected closes
+  trigger at most five reconnects per subscription at 1/2/4/8/16 seconds.
+  Callbacks from superseded sockets cannot publish.
+- Only final USD-M kline messages with matching symbol, interval, aligned
+  timestamps, OHLC, base and quote volumes and taker buy quote are accepted.
+  Use local receipt for availability. Exchange event time cannot replace it.
+  A symbol's first accepted final wins. Pending out-of-order bars cannot
+  bridge missing closes without the contiguous predecessors.
+- Persist 96 validated candles per pair/timeframe in 0600 files inside a
+  private directory. Atomic rename, directory sync and a checksum protect
+  against partial writes and corruption. No classifier output is restored.
+  Eligibility changes invalidate pending decisions. A re-entering symbol
+  must satisfy current eligibility and both current windows.
+- REST is used only for missing history or reconciliation, including a
+  missing M5 after five seconds of grace while connected. The scheduler
+  calls repair independently of HTTP reads. An in-flight request can be
+  aborted by Sentinel; reservations stay spent. The stream never changes
+  the watchdog, policy, grants, quota, observer or order boundaries.
+- At M30 expiry the outgoing subscription can cache the coincident final
+  M5 bar only. Requalification requires a new completed eligibility round,
+  the current M30 close and the current M5 close. A synthetic optional
+  Map keyed by symbol supplies {symbol, receivedAt, bar}, using the existing
+  decodeM30Klines shape. receivedAt is epoch milliseconds from actual
+  availability in the simulation and must fall between close and snapshot
+  completion. Missing or invalid handoffs require a metered M30 repair.
+  The installed public model does not expose this handoff.
+
+## Evidence and limits
+
+Example local run with 42 warm instruments, milliseconds (p50 / p95 / max):
+
+| Segment | p50 | p95 | max |
+| --- | ---: | ---: | ---: |
+| Synthetic close to receipt | 252 | 253 | 253 |
+| Receipt to API stream client | 171 | 297 | 305 |
+| Receipt to browser frame | 181 | 313 | 313 |
+| Close to API stream client | 423 | 550 | 558 |
+| Close to browser frame | 433 | 566 | 566 |
+
+84 cold REST reads, zero reads on the warm M5 burst. 42/42 rows matched
+the reference including side, reasons and v0.2 baseline. Seven HOT, seven
+OBSERVING and 28 COLD. REST-only M5 evidence required 42 simulated reads
+and 120/190/240 seconds. At a subsequent M30 rollover with a new snapshot
+at +10 s, independent M30 repair required 42 reads and 130/200/250 seconds.
+A later synthetic decoded-candle handoff restored 42/42 in 284 ms after the
+snapshot, with no additional reads. Timings vary by machine and load.
+
+The warm targets (p95 under 1 s after receipt and 5 s after close) are
+replay goals only. The installed service has no shadow integration.
+A future live comparison must verify approved WebSocket egress and feed
+identity, capture actual exchange delivery, clock skew, reconnects,
+service cgroup contention, shared quota pressure, browser load, and the
+time to fresh Sentinel eligibility at each M30 boundary. It must use one
+installed meter, never an extra REST allocation. No live SLA is inferred.
+
+## Source inventory
+
+No external data or code was imported. Read-only comparison with installed
+package 8207730560997c7f1f287c82e6b9daa1799ea1a02c5f3b99b0b18d48600ab791
+matched the first three files below. The tests pin their SHA-256 digests.
+
+| Repository source | SHA-256 |
+| --- | --- |
+| releases/compass-hot-v03/overlay/compass.py | 2605ca375755d64b380517cd055d2590d2dcd3dcf87f5fd37cd6a0eed029cd83 |
+| releases/compass-hot-v03/overlay/bridge.mjs | 2534dd4cb0bfaccc6232096dcd313ba49d38ce93bcd74e525167500e60514df0 |
+| releases/compass-hot-v03/overlay/evidence-provider.mjs | 8b628ea85280f9c7bf0408716eeb4a4b5e96ba14cc1e860fe2a3d076bfbf0df1 |
+| releases/compass-hot-v03/test/sample.py | 253bc6f27d84c57fc7aa5e2a4f603195a56817f9ab36010552b19ece1c03a64c |
+| runtime/r1/.../compass/shared-public-meter.mjs | 32eb9a1d68dabfa112c1e9824e846c2a98cd3eeedf4a351d7753906b7daa40fc |
+| runtime/r1/.../dev/sentinel-profile-watch/m30-closed-candle-collector.mjs | 3c6460af816054598a1d0100cf7b4675e54cee0fcce23829ea1bfe32cf861f54 |
