@@ -36,7 +36,7 @@ cd /home/axodus/.codex/worktrees/sentinel-compass-m5-shadow/Sentinel/releases/m3
 /usr/bin/python3 -IB -c '
 import hashlib, os, pathlib, sys
 raw = pathlib.Path("apply.sh").read_bytes()
-if hashlib.sha256(raw).hexdigest() != "eb7f8aca00abb42c2fcf26529adc8a2a2696f24bcaf0c88982b1e8157ac8e9e0":
+if hashlib.sha256(raw).hexdigest() != "1d50736825a79d6c434e9cd5ba45139a6759810872a8b6bc86ffec5e462c4c8f":
     raise SystemExit("WRAPPER_HASH_MISMATCH")
 os.execv("/bin/bash", ["bash", "-c", raw.decode(), "./apply.sh", sys.argv[1]])
 ' apply

@@ -1,5 +1,5 @@
 // A finite, non-privileged unit. systemd limits peers and pins the name in a private mount.
-import { execFileSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { lookup } from 'node:dns/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -19,14 +19,17 @@ export function verifyRoute(fields,ips,resolved){
     same(fields.IPAddressAllow.split(' '),['127.0.0.1/32',...ips.map(x=>x+'/32')]) &&
     ips.length>0 && ips.length<=16 && resolved.length>0 && resolved.every(ip=>ips.includes(ip)));
 }
+const control=createInterface({input:process.stdin});
 async function route(ips){
   check(process.getuid()!==0 && process.env.NODE_TLS_REJECT_UNAUTHORIZED!=='0');
-  const props=['MainPID','ActiveState','NoNewPrivileges','DynamicUser','ProtectSystem','Restart',
-    'RestrictAddressFamilies','IPAddressDeny','IPAddressAllow'];
-  const text=execFileSync('/usr/bin/systemctl',['show',unit,...props.map(k=>'--property='+k)],
-    {encoding:'utf8',timeout:4000,stdio:['ignore','pipe','pipe']});
+  console.log(JSON.stringify({event:'ROUTE_CHECK',pid:process.pid}));
+  const answer=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('SUPERVISOR_TIMEOUT')),5000);
+    control.once('line',line=>{clearTimeout(timer);resolve(line);});
+  });
+  check(answer==='PROPERTIES_VERIFIED');
   const resolved=await lookup(host,{family:4,all:true});
-  verifyRoute(Object.fromEntries(text.trim().split('\n').map(line=>line.split('='))),ips,resolved.map(r=>r.address));
+  check(ips.length>0 && ips.length<=16 && resolved.length>0 && resolved.every(r=>ips.includes(r.address)));
 }
 async function local(){
   const response=await fetch('http://127.0.0.1:4177/api/compass-shadow?profile=M30',
@@ -97,5 +100,5 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   }catch{
     console.error(JSON.stringify({event:'SHADOW_UNVERIFIED',at:iso(Date.now())}));
     process.exitCode=2;
-  }finally{pool?.close();}
+  }finally{pool?.close();control.close();}
 }

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Install the Compass shadow tap and measure one M30 boundary."""
+import select
+import threading
+import queue
 import argparse
 import hashlib
 import http.client
@@ -647,23 +650,66 @@ def transient_args(hosts, ips):
             "/usr/bin/node",NEW+"/"+PROFILE+"/shadow/observe.mjs",*ips]
 
 
+def supervise(child, ips, timeout=2520, effective=None, process_start=None, preflight=False):
+    effective = effective or (lambda: unit_properties_trial())
+    process_start = process_start or (lambda pid: Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()[19])
+    deadline=time.monotonic()+timeout
+    completed=False
+    lines=queue.Queue()
+    def read_lines():
+        try:
+            for line in child.stdout: lines.put(line)
+        finally: lines.put(None)
+    threading.Thread(target=read_lines,daemon=True).start()
+    while True:
+        remaining=deadline-time.monotonic()
+        if remaining<=0: raise RuntimeError("TRIAL_SUPERVISOR_TIMEOUT")
+        try: line=lines.get(timeout=remaining)
+        except queue.Empty: raise RuntimeError("TRIAL_SUPERVISOR_TIMEOUT") from None
+        if line is None: break
+        try: value=json.loads(line)
+        except ValueError: value={}
+        if value.get("event")=="ROUTE_CHECK":
+            pid=value.get("pid")
+            if type(pid) is not int or pid<=0: raise RuntimeError("TRIAL_IDENTITY_INVALID")
+            start=process_start(pid)
+            for _ in range(2):
+                f=effective()
+                expected={"MainPID":str(pid),"ActiveState":"active","NoNewPrivileges":"yes","DynamicUser":"yes","ProtectSystem":"strict","Restart":"no"}
+                if any(f.get(k)!=v for k,v in expected.items()): raise RuntimeError("TRIAL_PROPERTIES_INVALID")
+                if sorted(f.get("RestrictAddressFamilies","").split())!=["AF_INET","AF_UNIX"]: raise RuntimeError("TRIAL_FAMILIES_INVALID")
+                if f.get("IPAddressDeny")!="any" and sorted(f.get("IPAddressDeny","").split())!=["0.0.0.0/0","::/0"]: raise RuntimeError("TRIAL_DENY_INVALID")
+                if sorted(f.get("IPAddressAllow","").split())!=sorted(["127.0.0.1/32"]+[x+"/32" for x in ips]): raise RuntimeError("TRIAL_ALLOW_INVALID")
+            if process_start(pid)!=start: raise RuntimeError("TRIAL_PROCESS_CHANGED")
+            child.stdin.write("PROPERTIES_VERIFIED\n");child.stdin.flush()
+        else:
+            if preflight and line.strip()=="TRANSIENT_ROUTE_PRECHECK_PASS": completed=True
+            if not preflight and value.get("event")=="SHADOW_FINISHED" and value.get("result")=="CURRENT": completed=True
+            print(line,end="",flush=True)
+    if child.wait(timeout=5) or not completed: raise RuntimeError("TRIAL_DEGRADED_OR_UNVERIFIED")
+
+def unit_properties_trial():
+    keys=("MainPID","ActiveState","NoNewPrivileges","DynamicUser","ProtectSystem","Restart","RestrictAddressFamilies","IPAddressDeny","IPAddressAllow")
+    r=systemctl("show",TRIAL,*("--property="+k for k in keys))
+    return dict(line.split("=",1) for line in r.stdout.splitlines() if "=" in line)
+
 def measurement(ips, preflight=False):
     with tempfile.TemporaryDirectory(dir="/run", prefix="compass-shadow-") as directory:
-        file = Path(directory)/"hosts"
-        content = "127.0.0.1 localhost\n"+"".join(ip+" fstream.binance.com\n" for ip in ips)
-        write_new(file, content.encode(), 0o444, 0, 0)
-        # No retry or automatic rollback after a new cycle could have consumed C06.
+        file=Path(directory)/"hosts"
+        write_new(file,("127.0.0.1 localhost\n"+"".join(ip+" fstream.binance.com\n" for ip in ips)).encode(),0o444,0,0)
+        args=transient_args(file,ips)
+        if preflight: args.append("--check")
+        child=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+        completed=False
         try:
-            args=transient_args(file,ips)
-            if preflight:
-                args.append("--check")
-            result = subprocess.run(args, stdin=subprocess.DEVNULL, timeout=15 if preflight else 2520)
-        except (KeyboardInterrupt, subprocess.TimeoutExpired):
-            systemctl("stop",TRIAL)
-            raise RuntimeError("TRIAL_INTERRUPTED") from None
-        if result.returncode:
-            raise RuntimeError("TRIAL_ROUTE_UNVERIFIED" if preflight else "TRIAL_DEGRADED_OR_UNVERIFIED")
-
+            supervise(child,ips,15 if preflight else 2520,preflight=preflight)
+            completed=True
+        finally:
+            try:
+                if not completed: systemctl("stop",TRIAL)
+            finally:
+                if child.poll() is None: child.kill()
+                child.wait(timeout=5)
 
 def check_trial_idle():
     for attempt in range(10):
