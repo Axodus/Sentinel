@@ -1,6 +1,6 @@
-# Compass M5 shadow • synthetic playback
+# Compass shadow • M30 evidence and M5 delivery
 
-This executable exercises a candidate evidence path on loopback. It never
+The default demo exercises a candidate evidence path on loopback. It never
 opens an exchange WebSocket or queries the running Sentinel. All instruments,
 candles, eligibility and exchange event times are synthetic. No keys or
 installation are needed. Node 22 and system Python 3 are used.
@@ -25,6 +25,14 @@ to two independent engine instances.
 - Age starts at local receipt. The dashboard displays the time to server
   publication; the benchmark independently measures delivery to a client
   and the browser. A disconnected or silent feed clears the table.
+
+For the synthetic M30 transition run `/usr/bin/node shadow/demo.mjs --m30`
+instead. At the boundary the previous decisions expire. Each M5 final
+arrives before the fresh Sentinel snapshot. Once the simulated collection
+completes, look for **Reused M30 bars 42 / 42** in the same dashboard.
+The API includes `m30Reused`, and each classified row includes
+`m30CloseAt`, `m30ReceivedAt` and `m30Basis`. No raw candles or private
+snapshot identifiers are exposed.
 
 ## Reproduction and measurement
 
@@ -82,12 +90,73 @@ The production PAPER_M1 journal is neither opened nor modified.
   the watchdog, policy, grants, quota, observer or order boundaries.
 - At M30 expiry the outgoing subscription can cache the coincident final
   M5 bar only. Requalification requires a new completed eligibility round,
-  the current M30 close and the current M5 close. A synthetic optional
-  Map keyed by symbol supplies {symbol, receivedAt, bar}, using the existing
-  decodeM30Klines shape. receivedAt is epoch milliseconds from actual
-  availability in the simulation and must fall between close and snapshot
-  completion. Missing or invalid handoffs require a metered M30 repair.
-  The installed public model does not expose this handoff.
+  the current M30 close and the current M5 close. The installed
+  read model exposes round times only. They cannot establish when a
+  particular candle was received.
+
+## M30 collector boundary
+
+`m30-evidence.mjs` provides a single-use `SENTINEL_CLOSED_M30_V1` handoff.
+Create one capture per admitted wide round around its existing metered
+transport. Pass the wrapper to `createBoundedPublicRound` in place of that
+transport. The caller retains admission, pacing, cancellations and deadlines.
+Only an existing successful 12-row 30m kline response ending at cutoff minus
+one millisecond is sampled. The tap timestamps the completed JSON body at
+the application boundary before any screening. This is the time the decoded
+body becomes usable. Exchange close, HTTP headers and later batch timestamps
+cannot stand in for receipt. Repeated, partial and misaligned bodies cannot
+produce an observation. The normal collector receives the original rows.
+
+After the collector, pass its result and completed private receipt to
+`capture.finish(result, receipt)` exactly once. It validates the collection
+revision, snapshot IDs, cancellation and round times, then projects the
+receipt through the existing read model. Supply the returned state and
+handoff map to the shadow engine together. The private envelope binds the
+symbol, decoded last closed bar and local epoch milliseconds to the market
+snapshot ID and a hash of source, round times and eligible sides. Require
+close ≤ receipt ≤ collection complete ≤ recorded ≤ now < next M30.
+Eligibility, side and both latest closed windows are rechecked before display.
+A corrected same-close snapshot invalidates a cached handoff from another
+snapshot. The previous 95 bars can be retained for a one-bar repair.
+
+Only the isolated playback wires this path today. It uses the repository
+wide adapter, screen and receipt projector with simulated admission, bodies,
+clock and profile membership. The delayed HTTP test also measures completion
+of a loopback-only response. A production integration would require a
+producer inside the approved collector and an authorized internal consumer.
+The active public read model cannot be used to reconstruct that evidence.
+The shadow evaluator still requires synthetic inputs. No production switch
+or new entitlement is included.
+
+## Separate public timing probe
+
+`public-probe.mjs` is a **separately authorized** finite diagnostic.
+It is excluded from the demo and verification commands. With explicit
+`--public-m5-three-closes`, it reads the local M30 state once, validates the
+current completed snapshot and subscribes only to its compatible eligible
+symbols (up to 42). It stops on the first error, after three closes or at
+the coincident M30 boundary, whichever comes first. Allow 12 seconds for
+final delivery. The cohort at that boundary belongs to the outgoing round
+and has no authority to publish a new decision. There is one combined
+connection, no reconnect, no exchange REST or history bootstrap, and no
+changes to the installed route or meter.
+
+- [USD-M market streams](https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/ws-streams/market)
+  specify the market path and the final kline flag. Subscribe to lowercase
+  `<symbol>@kline_5m` via `wss://fstream.binance.com/market/stream?streams=…`.
+- [USD-M connection limits](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect)
+  specify 1,024 streams per connection, ten incoming messages per second
+  and a 24-hour connection lifetime. The probe sends no subscription churn.
+
+Only symbol and timing metadata pass to a loopback-only browser process.
+It shows RECEIVED and UNCLASSIFIED. Each output vector contains count,
+p50, p95 and maximum in milliseconds. `receive` ends at the local message
+callback, `api` runs from that callback to the browser's EventSource handler,
+`apiToUi` runs from that handler to the first frame observing the new row,
+`ui` spans receipt to frame and `total` spans close to frame. Close uses
+the exclusive UTC boundary (T + 1). These wall-clock figures include clock
+skew. Dashboard timing excludes the classifier in this probe. No live
+classification, production delivery or REST parity follows from this sample.
 
 ## Evidence and limits
 
@@ -106,13 +175,13 @@ the reference including side, reasons and v0.2 baseline. Seven HOT, seven
 OBSERVING and 28 COLD. REST-only M5 evidence required 42 simulated reads
 and 120/190/240 seconds. At a subsequent M30 rollover with a new snapshot
 at +10 s, independent M30 repair required 42 reads and 130/200/250 seconds.
-A later synthetic decoded-candle handoff restored 42/42 in 284 ms after the
-snapshot, with no additional reads. Timings vary by machine and load.
+A separate replay of that exact boundary uses the existing 42 Sentinel
+kline responses and compares decisions with the 42 incremental repairs. Timings vary by machine and load.
 
 The warm targets (p95 under 1 s after receipt and 5 s after close) are
 replay goals only. The installed service has no shadow integration.
-A future live comparison must verify approved WebSocket egress and feed
-identity, capture actual exchange delivery, clock skew, reconnects,
+A future integrated comparison must verify service-level WebSocket egress,
+feed identity, clock skew, reconnects,
 service cgroup contention, shared quota pressure, browser load, and the
 time to fresh Sentinel eligibility at each M30 boundary. It must use one
 installed meter, never an extra REST allocation. No live SLA is inferred.
@@ -121,7 +190,7 @@ installed meter, never an extra REST allocation. No live SLA is inferred.
 
 No external data or code was imported. Read-only comparison with installed
 package 8207730560997c7f1f287c82e6b9daa1799ea1a02c5f3b99b0b18d48600ab791
-matched the first three files below. The tests pin their SHA-256 digests.
+matched the release classifier, bridge, provider and four collector files below. The tests pin their SHA-256 digests.
 
 | Repository source | SHA-256 |
 | --- | --- |
@@ -131,3 +200,6 @@ matched the first three files below. The tests pin their SHA-256 digests.
 | releases/compass-hot-v03/test/sample.py | 253bc6f27d84c57fc7aa5e2a4f603195a56817f9ab36010552b19ece1c03a64c |
 | runtime/r1/.../compass/shared-public-meter.mjs | 32eb9a1d68dabfa112c1e9824e846c2a98cd3eeedf4a351d7753906b7daa40fc |
 | runtime/r1/.../dev/sentinel-profile-watch/m30-closed-candle-collector.mjs | 3c6460af816054598a1d0100cf7b4675e54cee0fcce23829ea1bfe32cf861f54 |
+| runtime/r1/.../scripts/asset-selection-public-adapter-r1m3.mjs | 36c7f5b3bf5be249f5692ea974f9990ce0efd29d511368e3195f9cc85eaf8073 |
+| runtime/r1/.../dev/sentinel-profile-watch/m30-wide-round.mjs | 68bcf17e840ddfabe2cea5367262fdd313428ea3c1f9514a15e2e64bb125215f |
+| runtime/r1/.../dev/sentinel-profile-watch/receipt-read-model.mjs | 1933401bd0a299411279303af4545f0ab814bf7a8ccc1340d8cd52a92c0e9f6f |

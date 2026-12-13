@@ -1,4 +1,5 @@
-import { M5, M30, cutoff, fromKline, finalFrame, sentinelBar, iso, symbolOK, check } from './bars.mjs';
+import { M5, M30, cutoff, fromKline, finalFrame, iso, symbolOK, check } from './bars.mjs';
+import { acceptM30, snapshotKey } from './m30-evidence.mjs';
 import { projectCompass } from '../releases/compass-hot-v03/overlay/bridge.mjs';
 
 const end = rows => Date.parse(rows.at(-1)?.closeAt) || 0;
@@ -8,7 +9,7 @@ const empty = (symbol, side, reason) => ({ symbol, side, state:'UNKNOWN', reason
 // The transport receives only stream identifiers. There is no network implementation here.
 export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, publish = () => {} }) {
   const series = new Map(), jobs = new Map(), decisions = new Map();
-  let members = new Map(), generation = 0, connection = 0, session, snapshot;
+  let members = new Map(), generation = 0, connection = 0, session, snapshot, binding;
   let connected = false, request, repairJob, restStatus = 'IDLE', cursor = 0, revision = 0;
   const eligible = () => snapshot && Date.parse(snapshot.lastRound.closeAt) === cutoff(clock(),M30)
     && Date.parse(snapshot.lastRound.finishedAt) <= clock();
@@ -26,6 +27,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     const results = [...members].map(([symbol,side]) => visible(symbol,side));
     const covered = results.filter(x => x.state !== 'UNKNOWN').length;
     return { source:'SYNTHETIC_SHADOW', modelVersion:'COMPASS_M5_TREND_V0_3_PULLBACK_HOT',
+      m30Reused:results.filter(r=>r.m30Basis==='SENTINEL_RECEIVED_AT').length,
       revision, connected, restStatus, asOf:iso(clock()), closeAt:iso(cutoff(clock(),M5)),
       sentinelCloseAt:snapshot?.lastRound.closeAt ?? null, covered, eligible:results.length,
       status:!eligible() ? 'EXPIRED' : !results.length ? 'EMPTY' : covered === results.length ? 'CURRENT' : 'PARTIAL',
@@ -46,6 +48,8 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     const s = series.get(symbol), now = clock();
     if (token !== generation || !eligible() || !members.has(symbol) || !s ||
         end(s.m5) !== cutoff(now,M5) || end(s.m30) !== cutoff(now,M30)) return;
+    const context = s.m30.at(-1);
+    if (context.availabilityBasis === 'SENTINEL_RECEIVED_AT' && context.snapshotKey !== binding) return;
     const tail = s.m5.at(-1);
     if (decisions.get(symbol)?.m5CloseAt === tail.closeAt) return;
     const row = snapshot.rows.find(x => x.symbol === symbol);
@@ -56,7 +60,8 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     if (token !== generation || !eligible() || !result || result.m5CloseAt !== iso(cutoff(clock(),M5)) ||
       Date.parse(result.expiresAt) <= clock()) return;
     const received = Date.parse(tail.availableAt);
-    decisions.set(symbol,{ ...result, receivedAt:tail.availableAt, basis:tail.availabilityBasis,
+    decisions.set(symbol,{ ...result, m30CloseAt:context.closeAt, m30ReceivedAt:context.availableAt,
+      m30Basis:context.availabilityBasis, receivedAt:tail.availableAt, basis:tail.availabilityBasis,
       closeToReceiveMs:received-end(s.m5), receiveToPublishMs:clock()-received });
     emit(symbol);
   }
@@ -70,7 +75,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     else for (const bar of bars) {
       const close = Date.parse(bar.closeAt);
       if (close <= end(rows)) continue;
-      if (rows.length && close === end(rows)+step) rows = [...rows.slice(1),bar];
+      if (rows.length && close === end(rows)+step) rows = [...rows.slice(-95),bar];
       else if (step === M5 && !entry.pending.has(close)) entry.pending.set(close,bar);
     }
     if (step === M5) {
@@ -124,6 +129,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
       emit(); return;
     }
     snapshot = structuredClone(state);
+    binding = snapshotKey(snapshot);
     members = new Map(snapshot.rows.filter(x => x?.state === 'ELIGIBLE' && !x.skipped && symbolOK(x.symbol) &&
       x.lastObservedAt === r.closeAt && ['LONG','SHORT'].includes(x.direction)).map(x=>[x.symbol,x.direction]));
     for (const symbol of series.keys()) if (!members.has(symbol)) series.delete(symbol);
@@ -135,10 +141,18 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
         if (generation !== token) return;
         series.set(symbol,{m5,m30,pending:new Map()});
       }
-      const prior = end(series.get(symbol).m30);
+      const entry = series.get(symbol);
+      const last = entry.m30.at(-1);
+      if (last?.availabilityBasis === 'SENTINEL_RECEIVED_AT' && last.closeAt === r.closeAt &&
+          last.snapshotKey !== binding) {
+        // A corrected snapshot for the same close must not silently inherit
+        // another round's handoff. Keep the prior 95 closes for one-bar repair.
+        entry.m30 = entry.m30.slice(0,-1);
+      }
+      const prior = end(entry.m30);
       if (prior + M30 === Date.parse(r.closeAt) && handoff.has(symbol)) {
         let bar;
-        try { bar = sentinelBar(handoff.get(symbol),symbol,r); }
+        try { bar = acceptM30(handoff.get(symbol),symbol,snapshot,clock(),binding); }
         catch { restStatus = 'M30_HANDOFF_INVALID'; }
         if (bar) return merge(symbol,M30,[bar],token);
       }

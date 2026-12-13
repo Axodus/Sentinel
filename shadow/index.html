@@ -40,7 +40,7 @@ function clear(){
 }
 events.onerror=clear;
 events.onmessage=event=>{
-  const s=JSON.parse(event.data);
+  const delivered=Date.now(), s=JSON.parse(event.data);
   clearTimeout(timeout); timeout=setTimeout(clear,3500);
   if(close!==s.closeAt){ rows.clear();body.replaceChildren();close=s.closeAt; }
   clearTimeout(expiry);
@@ -55,7 +55,7 @@ events.onmessage=event=>{
   el('health').textContent=s.status;
   el('close').textContent=time(s.closeAt);
   el('connection').textContent=s.connected?'Connected':'Disconnected';
-  el('context').textContent='M30 '+time(s.sentinelCloseAt)+' · REST '+s.restStatus.replaceAll('_',' ')+' · Updated '+time(s.asOf);
+  el('context').textContent='M30 '+time(s.sentinelCloseAt)+(s.m30Reused?' · Reused M30 bars '+s.m30Reused+' / '+s.eligible:'')+' · REST '+s.restStatus.replaceAll('_',' ')+' · Updated '+time(s.asOf);
   if(!s.changed) for(const [key,tr] of rows) if(!s.results.some(r=>r.symbol===key)){tr.remove();rows.delete(key);}
   for(const r of s.results){
     const tr=rows.get(r.symbol)||body.insertRow();
@@ -71,6 +71,7 @@ events.onmessage=event=>{
     const label=r.state==='UNKNOWN'?'Unknown · '+(reasons[r.reasons[0]]||'Insufficient evidence'):r.state;
     for(const cell of [r.symbol,r.side,label,age,time(r.receivedAt),delay(r.closeToReceiveMs),delay(r.receiveToPublishMs),time(r.expiresAt)])
       tr.insertCell().textContent=cell;
+    tr.dataset.delivered=delivered;
     tr.dataset.close=r.m5CloseAt||'';
   }
 };

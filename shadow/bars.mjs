@@ -48,16 +48,6 @@ export function finalFrame(raw, received) {
   return {symbol:event.s, bar:{...bar, exchangeAt:iso(event.E)}};
 }
 
-// Optional handoff of an already decoded Sentinel candle. The collector does
-// not currently publish this envelope. A missing timestamp cannot be inferred.
-export function sentinelBar(envelope, symbol, round) {
-  const {bar, receivedAt} = envelope;
-  check(envelope.symbol === symbol && bar.closed === true && Number.isSafeInteger(receivedAt) &&
-    receivedAt <= Date.parse(round.finishedAt) && bar.closeTime + 1 === Date.parse(round.closeAt));
-  return fromKline([bar.openTime,bar.open,bar.high,bar.low,bar.close,bar.volume,
-    bar.closeTime,bar.quoteVolume,null,null,null],M30,receivedAt,'SENTINEL_RECEIVED_AT');
-}
-
 export function windowOK(rows, step, now) {
   check(Array.isArray(rows) && rows.length === 96);
   for (const [i,b] of rows.entries()) {

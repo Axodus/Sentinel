@@ -1,77 +1,14 @@
 // Browser benchmark is allowed only in an isolated Linux loopback namespace.
-import assert from 'node:assert/strict';
-import { networkInterfaces, tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+import { networkInterfaces } from 'node:os';
+import { browser, until } from './browser.mjs';
 import { dashboard } from './server.mjs';
-import { warmed, reference } from './session.mjs';
+import { warmed, reference, boundary, beforeBoundary } from './session.mjs';
 import { pairs, frame, target, universe, m30Handoff } from './playback.mjs';
 import { iso, M5 } from './bars.mjs';
 
 assert.deepEqual(Object.keys(networkInterfaces()),['lo'],'Run bash shadow/bench.sh in an isolated network namespace');
-const until=async fn=>{
-  for(let i=0;i<250;i++){const value=await fn();if(value)return value; await sleep(30);}
-  throw Error('UI_TIMEOUT');
-};
-async function browser() {
-  const profile=await mkdtemp(join(tmpdir(),'compass-browser-'));
-  const chrome=spawn('/opt/google/chrome/chrome',['--headless','--no-first-run','--disable-gpu',
-    '--disable-background-networking','--disable-extensions','--disable-sync','--disable-dev-shm-usage',
-    '--disable-breakpad','--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'],
-    {stdio:['ignore','ignore','ignore','pipe','pipe'],env:{PATH:'/usr/bin:/bin',HOME:profile,LANG:'C.UTF-8'}});
-  const waiting=new Map();
-  let id=0,buffer='',sessionId;
-  chrome.stdio[4].setEncoding('utf8').on('data',chunk=>{
-    buffer+=chunk;
-    const replies=buffer.split('\0');buffer=replies.pop();
-    for(const reply of replies){
-      const message=JSON.parse(reply);
-      waiting.get(message.id)?.(message);
-    }
-  });
-  function call(method,params={}) {
-    const key=++id;
-    return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(Error('BROWSER_TIMEOUT '+method)),5000);
-      waiting.set(key,msg=>{
-        clearTimeout(timer); waiting.delete(key);
-        if(msg.error||msg.result?.exceptionDetails)reject(Error('BROWSER_ERROR '+method));
-        else resolve(msg.result);
-      });
-      chrome.stdio[3].write(JSON.stringify({id:key,method,params,sessionId})+'\0');
-    });
-  }
-  const run=async expression=>(await call('Runtime.evaluate',{expression,returnByValue:true})).result.value;
-  return {
-    async load(url) {
-      const {targetId}=await call('Target.createTarget',{url:'about:blank'});
-      sessionId=(await call('Target.attachToTarget',{targetId,flatten:true})).sessionId;
-      await call('Page.navigate',{url});
-      await until(()=>run("document.getElementById('coverage')?.textContent==='42 / 42'"));
-      // Test instrumentation only. Timestamp the first animation frame which
-      // sees each updated table row, without changing dashboard code.
-      await run(`window.seen={};new MutationObserver(records=>{
-        const touched=new Set(records.map(r=>r.target));
-        requestAnimationFrame(()=>{
-          const t=Date.now();
-          for(const tr of touched)if(tr.dataset?.close==='${iso(target)}' && tr.dataset.state!=='UNKNOWN')
-            window.seen[tr.dataset.symbol]??=t;
-        });
-      }).observe(document.querySelector('tbody'),{subtree:true,attributes:true,attributeFilter:['data-close']});true`);
-    },
-    run,
-    async close() {
-      if(chrome.exitCode===null && !chrome.signalCode) {
-        const done=once(chrome,'exit');chrome.kill();await done;
-      }
-      await rm(profile,{recursive:true,force:true,maxRetries:4});
-    },
-  };
-}
-
 function stats(values) {
   const list=values.slice().sort((a,b)=>a-b);
   assert.equal(list.length,42);
@@ -87,7 +24,7 @@ try {
   const baseline=await reference(session.pool.evaluate);
   server=await dashboard(app.view);
   client=await browser();
-  await client.load(server.url+'/app');
+  await client.load(server.url+'/app',false,iso(target));
   const response=await fetch(server.url+'/api/events',{signal:abort.signal});
   const delivered=new Map();
   const reading=(async()=>{
@@ -124,9 +61,11 @@ try {
   const latency=end=>stats(api.results.map(r=>end(r.symbol)-time.anchor-r.closeToReceiveMs));
   const report={mode:'SYNTHETIC_SHADOW',unit:'ms',warmupRest:initialRequests,wsRoundRest:0,
     simulatedCloseToReceipt:stats(api.results.map(r=>r.closeToReceiveMs)),
-    receiptToApiClient:latency(s=>delivered.get(s)),receiptToUiFrame:latency(s=>dom[s]),
+    receiptToApiClient:latency(s=>delivered.get(s)),receiptToBrowserApi:latency(s=>dom[s].api),
+    browserApiToUi:stats(Object.values(dom).map(v=>v.ui-v.api)),
+    receiptToUiFrame:latency(s=>dom[s].ui),
     closeToApiClient:stats([...delivered.values()].map(v=>v-time.anchor)),
-    closeToUiFrame:stats(Object.values(dom).map(v=>v-time.anchor)),
+    closeToUiFrame:stats(Object.values(dom).map(v=>v.ui-time.anchor)),
     coverage:[api.covered,api.eligible],sameDecisions:42,
     reference:{requests:baseline.requests,virtualCloseToEvidence:stats(baseline.delays)},
     states:Object.fromEntries(['HOT','OBSERVING','COLD','UNKNOWN'].map(k=>[k,api.results.filter(r=>r.state===k).length]))};
@@ -134,44 +73,61 @@ try {
   server.publish(app.view());
   await until(()=>client.run("document.querySelectorAll('tr[data-state=UNKNOWN]').length===42"));
   console.log('PASS expiry cleared every old decision in the rendered table');
-  // Stress the separate M30 renewal cost, without folding it into the warm M5 measurement.
+  // Compare the very same M30 rollover, clocks and warm windows in two
+  // independent worlds. No second call can reach an exchange in this namespace.
+  const {state,handoff,queries}=await m30Handoff(boundary);
+  const control=await warmed();
+  let restDecisions;
+  try {
+    await beforeBoundary(control);
+    control.time.now=boundary+250;
+    await Promise.all(pairs.map(s=>control.socket.send(frame(s,boundary))));
+    control.time.now=boundary+10000;
+    const before=control.requests.length;
+    await control.app.update(state);
+    assert.equal(control.app.view().covered,0);
+    const renewed=new Map();
+    while(control.time.now<boundary+M5) {
+      await control.app.repair();
+      for (const r of control.app.view().results) if(r.state!=='UNKNOWN'&&!renewed.has(r.symbol))
+        renewed.set(r.symbol,control.time.now-boundary);
+      if(renewed.size===42)break;
+      control.time.now+=10000;
+    }
+    const delta=control.requests.slice(before);
+    assert.equal(delta.length,42);
+    assert.ok(delta.every(r=>r.interval==='30m' && r.limit==='1'));
+    report.m30Boundary={requests:delta.length,virtualCloseToRenewal:stats([...renewed.values()])};
+    restDecisions=shape(control.app.view().results);
+  } finally { await control.close(); }
   for (const n of [1,2,3]) {
     time.now=target+n*M5+250;
     await Promise.all(pairs.map(s=>socket.send(frame(s,target+n*M5))));
   }
   assert.equal(app.view().status,'EXPIRED');
   assert.equal(app.view().covered,0);
-  const boundary=target+3*M5;
   time.now=boundary+10000;
-  await app.update(universe(time.now));
-  assert.equal(app.view().covered,0);
-  const renewed=new Map();
-  while(time.now<boundary+M5) {
-    await app.repair();
-    for (const row of app.view().results) if(row.state!=='UNKNOWN'&&!renewed.has(row.symbol))
-      renewed.set(row.symbol,time.now-boundary);
-    if(renewed.size===42)break;
-    time.now+=10000;
-  }
-  const delta=requests.slice(initialRequests);
-  assert.equal(delta.length,42);
-  assert.ok(delta.every(r=>r.interval==='30m' && r.limit==='1'));
-  report.m30Boundary={requests:delta.length,virtualCloseToRenewal:stats([...renewed.values()])};
-  // Contrast a later rollover where a decoded, time-stamped M30 handoff is supplied.
-  for (let n=1;n<=6;n++) {
-    time.now=boundary+n*M5+250;
-    await Promise.all(pairs.map(s=>socket.send(frame(s,boundary+n*M5))));
-  }
-  const next=boundary+6*M5;
-  assert.equal(app.view().covered,0);
-  time.now=next+10000;
+  const reads=queries.filter(q=>q.interval==='30m');
+  assert.deepEqual(reads.map(q=>q.symbol).sort(),pairs);
+  assert.equal(handoff.size,42);
   const at=performance.now();
-  await app.update(universe(time.now),m30Handoff(next));
+  await app.update(state,handoff);
   const elapsed=performance.now()-at;
   await app.repair();
   assert.equal(app.view().covered,42);
-  assert.equal(requests.length,initialRequests+delta.length);
-  report.m30SyntheticHandoff={requests:0,covered:app.view().covered,afterSnapshotMs:Math.ceil(elapsed)};
+  assert.equal(requests.length,initialRequests);
+  const apiSnapshot=await (await fetch(server.url+'/api/compass')).json();
+  assert.equal(apiSnapshot.covered,42);
+  for (const r of apiSnapshot.results) {
+    assert.equal(r.m30ReceivedAt,iso(handoff.get(r.symbol).receivedAt));
+    assert.equal(r.m30Basis,'SENTINEL_RECEIVED_AT');
+  }
+  await until(()=>client.run("document.querySelectorAll('tbody tr[data-close=\""+iso(boundary)+"\"]:not([data-state=UNKNOWN])').length===42"));
+  assert.equal(apiSnapshot.m30Reused,42);
+  assert.deepEqual(shape(apiSnapshot.results),restDecisions);
+  assert.ok(await client.run("document.getElementById('context').textContent.includes('Reused M30 bars 42 / 42')"));
+  report.m30SyntheticHandoff={sameDecisions:42,sentinelKlines:reads.length,extraReads:0,covered:apiSnapshot.covered,
+    afterSnapshotMs:Math.ceil(elapsed),afterSnapshotToDomCheckMs:Math.ceil(performance.now()-at)};
   console.log(JSON.stringify(report,null,2));
 } finally {
   abort.abort();

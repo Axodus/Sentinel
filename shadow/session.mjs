@@ -41,6 +41,15 @@ export async function warmed(publish) {
   } catch(error) { await session.close();throw error; }
 }
 
+// Advance the synthetic replay to the last M5 preceding the M30 rollover.
+export const boundary=target+3*M5;
+export async function beforeBoundary({socket,time}) {
+  for(let at=target;at<boundary;at+=M5){
+    time.now=at+250;
+    await Promise.all(pairs.map(symbol=>socket.send(frame(symbol,at))));
+  }
+}
+
 // A separate counterfactual world with the same caps, market and ten-second
 // tick cadence. The provider is imported unchanged. No real request occurs.
 export async function reference(evaluate) {

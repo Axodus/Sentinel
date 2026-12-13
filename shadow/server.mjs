@@ -1,8 +1,11 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 
-export async function dashboard(view, port = 0) {
-  const html = await readFile(new URL('./index.html',import.meta.url));
+export async function dashboard(view, port = 0, probe = false) {
+  let html = await readFile(new URL('./index.html',import.meta.url),'utf8');
+  if (probe) html = html.replace('Synthetic playback · Offline','M5 delivery probe · No classifications')
+    .replace('Simulation time is shown in UTC.', 'Reception times in UTC. No M30 evidence.')
+    .replace('Current coverage','Final frames').replace('Compass M5 qualifications','M5 arrival times');
   const listeners = new Set();
   const server = createServer((req,res) => {
     res.setHeader('Cache-Control','no-store');

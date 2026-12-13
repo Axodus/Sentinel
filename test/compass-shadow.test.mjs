@@ -272,14 +272,50 @@ test('M30 handoff needs matching symbol, exact close and recorded arrival before
   }
   const boundary=target+3*M5;
   time.now=boundary+1500;
-  const state=universe(time.now,[symbol]);
-  for(const change of [{receivedAt:undefined},{receivedAt:time.now+1},{symbol:pairs[1]},{bar:{closed:false}}]){
-    const sample=m30Handoff(boundary,[symbol]);
+  const {state,handoff,queries}=await m30Handoff(boundary,[symbol]);
+  assert.equal(queries.filter(q=>q.interval==='30m').length,1);
+  const original=handoff.get(symbol);
+  for(const change of [{receivedAt:undefined},{receivedAt:boundary-1},{receivedAt:time.now+1},
+    {receivedAt:Date.parse(state.lastRound.collectedAt)+1},{symbol:pairs[1]},{bar:{closed:false}},
+    {version:'UNKNOWN'},{snapshotId:'market:sha256:'+'f'.repeat(64)},{snapshotKey:'wrong'},
+    {closeAt:iso(boundary-M30)},{bar:{...original.bar,openTime:boundary-M30+1}}]){
+    const sample=structuredClone(handoff);
     Object.assign(sample.get(symbol),change);
     await app.update(state,sample);
     assert.equal(app.view().covered,0);
   }
-  await app.update(state,m30Handoff(boundary,[symbol]));
+  await app.update(state,handoff);
   assert.equal(app.view().covered,1);
+  assert.equal(app.view().results[0].m30ReceivedAt,iso(original.receivedAt));
   assert.equal(requests.length,2);
+  const revised=structuredClone(state);
+  revised.lastRound.finishedAt=iso(time.now);
+  await app.update(revised,handoff);
+  assert.equal(app.view().covered,0);
+  await app.repair();
+  assert.equal(app.view().covered,1);
+  assert.equal(requests.length,3);
+  assert.equal(requests.at(-1).interval,'30m');
+  assert.equal(requests.at(-1).limit,'1');
+});
+
+test('demo --m30 shows 42 bound results and does not serve raw capture data', {timeout:35000}, async t=>{
+  const child=spawn(process.execPath,[new URL('../shadow/demo.mjs',import.meta.url).pathname,'--m30'],
+    {stdio:['ignore','pipe','inherit']});
+  const exit=once(child,'exit');
+  t.after(async()=>{ child.kill('SIGTERM');await exit; });
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  const address=(await lines.next()).value.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+  assert.match(await (await fetch(address+'/app')).text(),/Reused M30 bars/);
+  const read=async()=> (await fetch(address+'/api/compass')).json();
+  assert.equal((await read()).m30Reused,0);
+  await lines.next();
+  assert.match((await lines.next()).value,/M30 handoff complete. Covered rows: 42/);
+  const view=await read();
+  assert.equal(view.m30Reused,42);
+  assert.equal(view.status,'CURRENT');
+  assert.equal(view.sentinelCloseAt,iso(target+3*M5));
+  assert.ok(view.results.every(r=>r.m30CloseAt===view.sentinelCloseAt &&
+    r.m30Basis==='SENTINEL_RECEIVED_AT' && Date.parse(r.m30ReceivedAt)>Date.parse(view.sentinelCloseAt)));
+  assert.doesNotMatch(JSON.stringify(view),/authorizationId|snapshotKey|market:sha256|takerBuyQuoteVolume/);
 });
