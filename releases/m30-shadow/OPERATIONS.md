@@ -29,14 +29,23 @@ observer remains available at its existing Node entry without `--wide`.
    trial deadline, run `bash apply.sh observe`. The scoped transient unit
    subscribes to the wide universe and requires one new closed WebSocket
    frame per symbol. An incomplete or changed universe, missing inputs or a
-   comparison mismatch cannot yield CURRENT.
+   current-round proof mismatch cannot yield CURRENT. CURRENT here means
+   per-symbol scanner evidence matched for that close before stored state was
+   applied. The report always marks accumulated-state comparison
+   `NOT_COMPARED`.
 5. To restore the predecessor, run `bash apply.sh rollback` in the
    supported maintenance window after the current close is persisted.
 
 The observer publishes its own snapshot only to temporary storage and emits
 the comparative result and timings to the invoking terminal. It records
 the close to last WebSocket frame, metadata, ticker, depth and snapshot
-separately. REST supplies only the reference classification. The shared
+separately. The baseline supplies a digest of current-round scanner rows,
+including cutoff, symbols, direction, checks, disposition and reasons. The
+scope-protected endpoint serves only the digest and coverage. It publishes
+after a completed Sentinel receipt. The offline fixture includes a prior
+eligible instrument with a candle-quality regression and an old instrument
+that no longer belongs to the universe. The accumulated views differ while
+the round proof matches. The shared
 ticker and depth evidence still comes from the Sentinel REST collector.
 The default dashboard remains the source displayed to users.
 

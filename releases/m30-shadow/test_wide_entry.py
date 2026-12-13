@@ -13,7 +13,7 @@ installer = importlib.machinery.SourceFileLoader("wide_installer", str(HERE / "i
 
 class WideEntry(unittest.TestCase):
     def test_packaged_entry(self):
-        for scenario in ("complete", "gap", "disconnect"):
+        for scenario in ("complete", "history", "mismatch", "gap", "disconnect"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as scratch:
                 self.run_entry(pathlib.Path(scratch), scenario)
 
@@ -48,7 +48,7 @@ class WideEntry(unittest.TestCase):
               patch.object(installer,"unit_properties_trial",side_effect=properties),
               patch.object(installer,"systemctl",side_effect=lambda *args:stops.append(args)),
               patch("builtins.print",side_effect=lambda line,**_:reports.append(line))):
-            if scenario=="complete":
+            if scenario in {"complete","history"}:
                 try: installer.measurement(["8.8.8.8"], wide=True)
                 except RuntimeError as error: self.fail(f"{error}: {reports!r}")
             else:
@@ -57,18 +57,26 @@ class WideEntry(unittest.TestCase):
         log="".join(reports)
         self.assertIsNotNone(children[0].poll())
         self.assertFalse(list(root.glob("sentinel-wide-*")))
-        self.assertEqual(stops, [] if scenario=="complete" else [("stop",installer.TRIAL)])
-        if scenario=="complete":
+        self.assertEqual(stops, [] if scenario in {"complete","history"} else [("stop",installer.TRIAL)])
+        if scenario in {"complete","history"}:
             self.assertIn('"event":"SHADOW_PRODUCER_FINISHED"',log)
             report=next(value for value in map(json.loads,reports)
                         if value.get("event")=="SHADOW_PRODUCER_FINISHED")
-            self.assertEqual((report["evaluated"],report["frames"],report["comparison"]),(517,517,"MATCH"))
+            self.assertEqual((report["evaluated"],report["frames"],report["roundComparison"]),(517,517,"MATCH"))
             self.assertEqual([report[key] for key in ("closeToLastWsMs","closeToMetadataMs","closeToTickerMs",
                 "closeToLastDepthMs","closeToSnapshot")],[100,25,40,120,15000])
+            self.assertEqual(report["accumulatedStateComparison"],"NOT_COMPARED")
+            if scenario=="history":
+                self.assertIn("FIXTURE_HISTORY_DIVERGED",log)
             self.assertIn('"result":"CURRENT"',log)
+            terminal=next(value for value in map(json.loads,reports)
+                          if value.get("event")=="SHADOW_FINISHED")
+            self.assertEqual(terminal["basis"],"ROUND_SCANNER_PROOF")
+            self.assertEqual(terminal["accumulatedStateComparison"],"NOT_COMPARED")
         else:
             self.assertNotIn('"result":"CURRENT"',log)
-            self.assertIn("M30_WS_GAP" if scenario=="gap" else "M30_WS_DISCONNECTED",log)
+            self.assertIn({"gap":"M30_WS_GAP","disconnect":"M30_WS_DISCONNECTED",
+                           "mismatch":'"roundComparison":"MISMATCH"'}[scenario],log)
 
 
 if __name__=="__main__":

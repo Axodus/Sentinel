@@ -18,13 +18,16 @@ const metadata={symbols:symbols.map(symbol=>({symbol,baseAsset:symbol.slice(0,-4
   quoteAsset:'USDT',status:'TRADING',contractType:'PERPETUAL'}))};
 const tickers=symbols.map(symbol=>({symbol,quoteVolume:'100000000'}));
 const book={E:target+100,bids:[['100','1000']],asks:[['100.01','1000']]};
-function candle(end){
+function candle(end,symbol){
   const i=20+(end-target)/step,c=100+i*.5,q=100000*1.12**i;
-  return [end-step,String(c-.4),String(c+.02),String(c-.42),String(c),'1000',end-1,String(q),10,'500',String(q/2)];
+  const nearWickLimit=scenario==='history'&&symbol===symbols[0];
+  const high=nearWickLimit ? c+(end===target?40:.35) : c+.02;
+  const low=nearWickLimit ? c-.76 : c-.42;
+  return [end-step,String(c-.4),String(high),String(low),String(c),'1000',end-1,String(q),10,'500',String(q/2)];
 }
-const history=end=>Array.from({length:12},(_,i)=>candle(end-(11-i)*step));
+const history=(end,symbol)=>Array.from({length:12},(_,i)=>candle(end-(11-i)*step,symbol));
 const frame=symbol=>{
-  const [t,o,h,l,c,v,T,q,n,V,Q]=candle(target);
+  const [t,o,h,l,c,v,T,q,n,V,Q]=candle(target,symbol);
   return JSON.stringify({stream:symbol.toLowerCase()+'@kline_30m',
     data:{e:'kline',s:symbol,E:target+100,k:{s:symbol,i:'30m',x:true,t,o,h,l,c,v,T,q,n,V,Q}}});
 };
@@ -65,15 +68,17 @@ globalThis.fetch=async raw=>{
       data={kind,symbol,closeAt,receivedAt:iso(target+120),data:book};
     }else{
       assert.equal(kind,'m30History'); assert.equal(close,target-step); assert.ok(symbols.includes(symbol));
-      data={kind,symbol,closeAt,receivedAt:iso(close+50),data:history(close).map(row=>row.slice(0,8))};
+      data={kind,symbol,closeAt,receivedAt:iso(close+50),data:history(close,symbol).map(row=>row.slice(0,8))};
     }
   }else if(url.pathname==='/api/shadow-ticker'){
     assert.equal(closeAt,iso(target));
     data={closeAt,receivedAt:iso(target+40),rows:tickers,
       digest:createHash('sha256').update(JSON.stringify(tickers)).digest('hex')};
   }else{
-    assert.equal(url.pathname,'/api/state');
+    assert.equal(url.pathname,'/api/shadow-round');
+    assert.equal(closeAt,iso(target));
     if(!reference){
+      try {
       const roots=(await readdir(tmpdir())).filter(name=>name.startsWith('sentinel-wide-'));
       assert.equal(roots.length,1);
       const first=JSON.parse(await readFile(join(tmpdir(),roots[0],'snapshot.json'),'utf8'));
@@ -81,16 +86,41 @@ globalThis.fetch=async raw=>{
       const {createM30ShadowProducer}=await import(pathToFileURL(join(dirname(process.argv[1]),'m30-shadow-producer.mjs')));
       const scratch=await mkdtemp(join(tmpdir(),'baseline-fixture-'));
       try {
+        const historicalSymbol='HISTORYUSDT';
         const baseline=createM30ShadowProducer({directory:scratch,clock:()=>now,pace:async()=>{},admit:async()=>{},
-          transport:{async get(path){
-            const body=path.endsWith('/exchangeInfo')?metadata:path.endsWith('/24hr')?tickers:
-              path.endsWith('/depth')?book:history(target);
+          transport:{async get(path,query){
+            const previous=now<target;
+            const body=path.endsWith('/exchangeInfo')?{symbols:previous?[...metadata.symbols,
+              {symbol:historicalSymbol,baseAsset:'HISTORY',quoteAsset:'USDT',status:'TRADING',contractType:'PERPETUAL'}]:metadata.symbols}
+              :path.endsWith('/24hr')?tickers:path.endsWith('/depth')?{...book,E:previous?now:book.E}
+              :history(query.endTime+1,query.symbol);
             return {status:200,json:async()=>body};
           }}});
-        const state=(await baseline.run(target)).state;
-        reference={...state,health:'VALID_DATA',source:'BINANCE_USDM_PUBLIC_REST',mode:'LIVE_DEV_PUBLIC',
-          preflight:{status:'PASS'},lastRound:{...state.lastRound,closeAt:iso(target),terminalState:'COMPLETED'}};
+        if(scenario==='history'){
+          const end=now;
+          now=target-step+15000;
+          const prior=await baseline.run(target-step);
+          assert.equal(prior.state.rows.find(row=>row.symbol===symbols[0]).state,'ELIGIBLE');
+          assert.equal(prior.state.rows.find(row=>row.symbol===historicalSymbol).state,'ELIGIBLE');
+          now=end;
+        }
+        const result=await baseline.run(target);
+        if(scenario==='history'){
+          const baselinePair=result.state.rows.find(row=>row.symbol===symbols[0]);
+          const shadowPair=first.state.rows.find(row=>row.symbol===symbols[0]);
+          assert.equal(baselinePair.softChecks.CANDLE_QUALITY.status,'REGRESSED');
+          assert.equal(shadowPair.softChecks.CANDLE_QUALITY.status,'FAILED');
+          assert.equal(result.state.rows.find(row=>row.symbol===historicalSymbol).state,'STALE');
+          assert.equal(first.state.rows.some(row=>row.symbol===historicalSymbol),false);
+          const tuple=rows=>rows.map(({symbol,state,direction,reasons})=>[symbol,state,direction,reasons]);
+          assert.notDeepEqual(tuple(first.state.rows),tuple(result.state.rows));
+          console.log(JSON.stringify({event:'FIXTURE_HISTORY_DIVERGED',previouslyEligible:true,
+            regression:true,historicalSymbol:true}));
+        }
+        reference=result.roundProof;
+        if(scenario==='mismatch')reference={...reference,digest:'0'.repeat(64)};
       }finally{await rm(scratch,{recursive:true,force:true});}
+      } catch(error) { console.log(JSON.stringify({event:'FIXTURE_ASSERTION', error:error.message})); throw error; }
     }
     data=reference;
   }

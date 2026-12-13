@@ -57,8 +57,6 @@ export async function observeWide({clock,wait,openSocket,report,checkRoute,readR
   const list=universe((await market({kind:'exchangeInfo',closeAt:iso(prior)})).data);
   const scratch=await mkdtemp(join(tmpdir(),'sentinel-wide-'));
   const received={metadata:null,depth:new Map(),ticker:null};
-  const comparable = snapshot => snapshot.rows.map(({symbol,state,direction,reasons})=>
-    [symbol,state,direction??null,[...reasons].sort()]).sort((a,b)=>a[0].localeCompare(b[0]));
   const ready = async read => {
     while(clock()<target+260000){
       try{return await read();}
@@ -110,21 +108,20 @@ export async function observeWide({clock,wait,openSocket,report,checkRoute,readR
     const snapshot=await producer.run(target);
     if(!['SUCCESS_WITH_CANDIDATES','SUCCESS_NO_ELIGIBLE_CANDIDATES'].includes(snapshot.result.status))
       throw Error('M30_PRODUCER_INCOMPLETE');
+    const proof=snapshot.roundProof;
+    if(!proof || proof.evaluated!==list.length)throw Error('M30_ROUND_PROOF_INCOMPLETE');
     let reference;
     while(clock()<target+280000){
-      const state=await readReference();
-      if(state.source==='BINANCE_USDM_PUBLIC_REST'&&state.mode==='LIVE_DEV_PUBLIC'&&
-          state.preflight?.status==='PASS'&&state.lastRound?.closeAt===iso(target)&&state.health==='VALID_DATA'&&
-          state.lastRound.terminalState==='COMPLETED'){reference=state;break;}
+      const candidate=await readReference(iso(target));
+      if(candidate?.schema===proof.schema && candidate.closeAt===proof.closeAt &&
+          /^[a-f0-9]{64}$/.test(candidate.digest)){reference=candidate;break;}
       await wait(5000);
     }
     if(!reference)throw Error('M30_REFERENCE_UNAVAILABLE');
-    const actual=comparable(snapshot.state), expected=comparable(reference);
-    const evaluated=snapshot.state.lastRound?.evaluatedCount;
-    const match=evaluated===list.length&&reference.lastRound.evaluatedCount===evaluated&&
-      actual.length===list.length&&JSON.stringify(actual)===JSON.stringify(expected);
+    const evaluated=proof.evaluated;
+    const match=reference.evaluated===evaluated && proof.digest===reference.digest;
     report({event:'SHADOW_PRODUCER_FINISHED',closeAt:snapshot.closeAt,evaluated,
-      frames:frames.size,comparison:match?'MATCH':'MISMATCH',
+      frames:frames.size,roundComparison:match?'MATCH':'MISMATCH',accumulatedStateComparison:'NOT_COMPARED',
       closeToLastWsMs:Math.max(...frames.values())-target,
       closeToMetadataMs:received.metadata,closeToTickerMs:received.ticker,
       closeToLastDepthMs:received.depth.size?Math.max(...received.depth.values()):null,

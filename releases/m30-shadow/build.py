@@ -59,18 +59,29 @@ def build(base):
                 'verifyTerminal = async () => {}, tickerCaptureFactory = null,')
     source=once(source,'capture=captureM30(guarded,evaluatedAt,now);',
                 'capture=captureM30(tickerCaptureFactory?.(guarded,evaluatedAt,now) ?? guarded,evaluatedAt,now);')
-    files[manual]=source.encode()
+    source=once(source,"if (capture) commitCapture(capture,roundResult,receipt);",
+                "if (capture) commitCapture(capture,roundResult,receipt);\n  commitRoundProof(roundResult,receipt);")
+    files[manual]=("import { commitRoundProof } from './shadow/round-proof.mjs';\n"+source).encode()
     server=PREFIX+'server.mjs'
     route_source=(profile/'server.mjs').read_text()
     start=route_source.index("      } else if (request.method === 'GET' && url.pathname === '/api/shadow-market')")
     end=route_source.index("      } else if (request.method === 'GET' && url.pathname === '/api/compass')",start)
     routes=route_source[start:end].replace('liveController?.shadowTickerBroker','liveController?.readShadowTicker').replace('liveController.shadowTickerBroker.read(','liveController.readShadowTicker(')
     marker="      } else if (request.method === 'GET' && request.url === '/api/compass-shadow?profile=M30') {"
+    routes="""      } else if (request.method === 'GET' && url.pathname === '/api/shadow-round') {
+        if (!liveController?.readShadowRound || request.headers.host !== '127.0.0.1:'+server.address().port ||
+            request.headers.origin || request.headers['x-sentinel-shadow']!=='1' ||
+            [...url.searchParams.keys()].length!==1 || url.searchParams.getAll('closeAt').length!==1) {
+          return send(403,{error:'LOCAL_ONLY'});
+        }
+        try { return send(200,await liveController.readShadowRound(url.searchParams.get('closeAt'))); }
+        catch { return send(503,{error:'SHADOW_ROUND_UNAVAILABLE'}); }
+"""+routes
     files[server]=once(files[server].decode(),marker,routes+marker).encode()
     for name in ['observe.mjs','supervisor-control.mjs','observe-wide.mjs']:
         files[PREFIX+'shadow/'+name]=(HERE/name).read_bytes()
     for name in ['bars.mjs','m30-kline-source.mjs','m30-shadow-producer.mjs',
-                 'market-handoff-client.mjs','ticker-http-client.mjs']:
+                 'market-handoff-client.mjs','ticker-http-client.mjs','round-proof.mjs']:
         source=(ROOT/'shadow'/name).read_text()
         source=source.replace('../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/','../')
         source=source.replace('../runtime/r1/trading-core/services/trading-core/scripts/','../../../scripts/')

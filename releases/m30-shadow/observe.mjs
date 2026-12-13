@@ -95,9 +95,10 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
       try{
         result=await observeWide({clock:Date.now,wait:sleep,openSocket:url=>new WebSocket(url),
           report:value=>console.log(JSON.stringify(value)),checkRoute:()=>route(ips,control),
-          readReference:async()=>{
-            const response=await fetch('http://127.0.0.1:4177/api/state?profile=M30',
-              {redirect:'error',signal:AbortSignal.timeout(4000)});
+          readReference:async closeAt=>{
+            const response=await fetch('http://127.0.0.1:4177/api/shadow-round?closeAt='+encodeURIComponent(closeAt),
+              {redirect:'error',headers:{'x-sentinel-shadow':'1'},signal:AbortSignal.timeout(4000)});
+            if(response.status===503)return null;
             check(response.ok);
             return response.json();
           }});
@@ -107,7 +108,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
         console.log(JSON.stringify({event:'SHADOW_WIDE_DEGRADED',code}));
         result='DEGRADED';
       }
-      console.log(JSON.stringify({event:'SHADOW_FINISHED',result,at:iso(Date.now())}));
+      console.log(JSON.stringify({event:'SHADOW_FINISHED',result,basis:'ROUND_SCANNER_PROOF',
+        accumulatedStateComparison:'NOT_COMPARED',at:iso(Date.now())}));
       if(result!=='CURRENT')process.exitCode=2;
     }else{
     pool=evaluator(1);

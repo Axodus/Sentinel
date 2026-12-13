@@ -119,7 +119,17 @@ try{
   assert.equal(tickerResponse.status,200);
   assert.deepEqual((await tickerResponse.json()).rows.map(row=>row.symbol),[symbol]);
   assert.equal(requests.length,beforeHandoff);
+  const proofUrl=app.address+'/api/shadow-round?closeAt=';
+  const proofResponse=await fetch(proofUrl+encodeURIComponent(iso(target)),{headers:headersShadow});
+  assert.equal(proofResponse.status,200);
+  const proof=await proofResponse.json();
+  assert.deepEqual(Object.keys(proof).sort(),['closeAt','digest','evaluated','schema']);
+  assert.equal(proof.closeAt,iso(target));
+  assert.equal(proof.evaluated,1);
+  assert.match(proof.digest,/^[0-9a-f]{64}$/);
+  assert.equal((await fetch(proofUrl+encodeURIComponent(iso(target-M30)),{headers:headersShadow})).status,503);
   await unlink(scopePath);
+  assert.equal((await fetch(proofUrl+encodeURIComponent(iso(target)),{headers:headersShadow})).status,503);
   assert.equal((await fetch(handoff('depth'),{headers:headersShadow})).status,503);
   const early=await seed();
   assert.equal(early.m30[symbol].availableAt,iso(target+50006));

@@ -111,7 +111,7 @@ def verify_archive(data):
     manifest, files = unpack(data)
     if sha(manifest) != MANIFEST:
         raise RuntimeError("MANIFEST_HASH_MISMATCH")
-    verify_payload(manifest_entries(manifest, 54), files)
+    verify_payload(manifest_entries(manifest, 55), files)
     return manifest, files
 
 
@@ -128,7 +128,7 @@ def verify_runtime_contract(files):
 def verify_delta(original, files):
     if (files.keys() != original.keys() | {PROFILE + "/" + name + ".mjs" for name in (
                 "ticker-bridge", "ticker-capture", "m30-shadow-scope", "shadow-market-capture")} | {PROFILE + "/shadow/" + name + ".mjs" for name in ("supervisor-control", "observe-wide",
-                "m30-kline-source", "m30-shadow-producer", "market-handoff-client", "ticker-http-client")}
+                "m30-kline-source", "m30-shadow-producer", "market-handoff-client", "ticker-http-client", "round-proof")}
             or {name for name, data in original.items() if files[name] != data} != {
                 CONTROLLER, SERVER, PROFILE + "/manual-public-r1m3.mjs", PROFILE + "/shadow/observe.mjs", PROFILE + "/shadow/bars.mjs"}
             or files[CONTROLLER] != successor_controller(original[CONTROLLER])):
@@ -149,8 +149,13 @@ def successor_controller(original):
 import { captureTicker } from './ticker-capture.mjs';
 import { createShadowMarketCapture } from './shadow-market-capture.mjs';
 import { verifyShadowScope } from './m30-shadow-scope.mjs';
+import { readRoundProof } from './shadow/round-proof.mjs';
 """
-    tail = b"""    async readShadowTicker(closeAt) {
+    tail = b"""    async readShadowRound(closeAt) {
+      await authorizeShadow();
+      return readRoundProof(closeAt,now());
+    },
+    async readShadowTicker(closeAt) {
       await authorizeShadow();
       const batch = ticker.read(closeAt);
       await authorizeShadow();
@@ -200,7 +205,7 @@ def verify_stage(stage, uid, gid, package=BASE, manifest_hash=BASE_MANIFEST):
     data = read_regular(stage / "MANIFEST.json", 0o444, uid, gid)
     if current != binding(package, manifest_hash) or sha(data) != manifest_hash:
         raise RuntimeError("STAGE_BINDING_MISMATCH")
-    entries = manifest_entries(data, 44 if package == BASE else 54)
+    entries = manifest_entries(data, 44 if package == BASE else 55)
     files = {}
     for item in stage.rglob("*"):
         if stat.S_ISDIR(item.lstat().st_mode):
