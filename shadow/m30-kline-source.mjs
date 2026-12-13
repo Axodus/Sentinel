@@ -4,6 +4,7 @@ export function m30KlineSource({transport,clock}) {
  const cache=new Map();
  const put=(symbol,end,row,at)=>{if(!cache.has(symbol))cache.set(symbol,new Map());const series=cache.get(symbol);series.set(end,{row,at});while(series.size>96)series.delete(Math.min(...series.keys()));while(cache.size>1000)cache.delete(cache.keys().next().value);};
  return {
+  setTransport(next){transport=next;},
   receive(raw){try {const event=JSON.parse(raw), k=(event.data??event).k,{symbol,bar}=finalFrame(raw,clock(),M30),end=Date.parse(bar.closeAt);if(cache.get(symbol)?.has(end))return false;put(symbol,end,[k.t,k.o,k.h,k.l,k.c,k.v,k.T,k.q,k.n,k.V,k.Q],clock());return true;}catch{return false;}},
   async get(path,query,timeout,signal){
    if(path!=='/fapi/v1/klines'||query.interval!=='30m'||Number(query.limit)!==12)return transport.get(path,query,timeout,signal);
