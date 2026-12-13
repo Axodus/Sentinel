@@ -10,5 +10,6 @@ cd ../..
 /usr/bin/python3 -IB releases/m30-shadow/test_supervisor.py
 /usr/bin/python3 -IB releases/m30-shadow/test_measurement.py
 /usr/bin/python3 -IB releases/m30-shadow/test_meter_supervisor.py
+/usr/bin/python3 -IB releases/m30-shadow/test_wide_entry.py
 cd releases/m30-shadow
 bash ../../shadow/verify.sh

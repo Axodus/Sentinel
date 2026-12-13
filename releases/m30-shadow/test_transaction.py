@@ -49,14 +49,24 @@ class Transaction(prior.TransactionTests):
             self.assertEqual(json.loads(r.stdout.splitlines()[-1]),dict(status='PACKAGE_VALIDATED',
                 package=tx.PACKAGE,manifest=tx.MANIFEST))
 
-    def test_fixture_wrapper_refuses_mutating_actions(self):
-        for action in ("apply", "rollback"):
-            result = subprocess.run(
-                ["/bin/bash", HERE / "out/apply.sh", action],
-                capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 2)
-            self.assertEqual(result.stderr.strip(), "SHADOW_OWNER_NOT_BOUND")
-        self.assertEqual(self.snapshot(self.configs), self.before)
+    def test_wide_authority_guards_scope_and_observation_deadline(self):
+        with self.assertRaisesRegex(RuntimeError,"SHADOW_SCOPE_MISSING"):
+            tx.verify_wide_authority(self.root,self.uid,self.gid,prior.NOW)
+        path=tx.p(self.root,tx.WIDE_SCOPE)
+        body=dict(version="M30_SHADOW_PUBLIC_V1", enabled=True, packageSha256=tx.PACKAGE,
+            host="fapi.binance.com", maxRequests=2002, notBefore=prior.NOW*1000-1,
+            expiresAt=(prior.NOW+2400)*1000,endpoints=["/fapi/v1/exchangeInfo","/fapi/v1/ticker/24hr",
+                "/fapi/v1/depth","/fapi/v1/klines"])
+        def write():
+            path.write_bytes(tx.json_bytes(body))
+            path.chmod(0o440)
+        write()
+        tx.verify_wide_authority(self.root,self.uid,self.gid,prior.NOW,observe=True)
+        body["expiresAt"]=(prior.NOW+60)*1000
+        tx.replace(path,tx.json_bytes(body),0o440,self.uid,self.gid)
+        with self.assertRaisesRegex(RuntimeError,"SHADOW_SCOPE_WINDOW_SHORT"):
+            tx.verify_wide_authority(self.root,self.uid,self.gid,prior.NOW,observe=True)
+        self.assertEqual(self.snapshot(self.configs),self.before)
         self.assert_history()
 
     def test_invalid_window_or_unhandled_close_refuses_before_stop(self):

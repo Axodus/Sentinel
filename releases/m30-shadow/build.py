@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import io
 import json
+import runpy
 from pathlib import Path
 import sys
 import tarfile
@@ -41,10 +42,39 @@ def build(base):
         files={i.name:archive.extractfile(i).read() for i in archive}
     if sha(files.pop('MANIFEST.json'))!=BASE_MANIFEST or len(files)!=44: raise ValueError('WRONG_MANIFEST')
     controller=PREFIX+'dev-service-successor-v1.mjs'
-    marker='const LEGACY_PACKAGE_SHA256S = Object.freeze([\n'
-    files[controller]=once(once(files[controller].decode(), OLD,NEW),marker,marker+f"  '{BASE}',\n").encode()
-    for name in ['observe.mjs','supervisor-control.mjs']:
+    transform=runpy.run_path(str(HERE/'installer.in'))['successor_controller']
+    files[controller]=transform(files[controller])
+    profile=ROOT/'runtime/r1'/PREFIX
+    for name in ['ticker-bridge','ticker-capture','m30-shadow-scope','shadow-market-capture']:
+        files[PREFIX+name+'.mjs']=(profile/(name+'.mjs')).read_bytes()
+    # Match the wide collector's supported symbol syntax. Filter only the
+    # projected handoff, leaving the Sentinel transport body untouched.
+    ticker=PREFIX+'ticker-bridge.mjs'
+    files[ticker]=once(files[ticker].decode(), '[A-Z0-9]{2,20}USDT', '[A-Z0-9]{1,20}USDT').encode()
+    ticker=PREFIX+'ticker-capture.mjs'
+    files[ticker]=once(files[ticker].decode(), ',rows});',
+        ",rows:Array.isArray(rows) ? rows.filter(row=>typeof row?.symbol==='string' && /^[A-Z0-9]{1,20}USDT$/.test(row.symbol)) : rows});").encode()
+    manual=PREFIX+'manual-public-r1m3.mjs'
+    source=once(files[manual].decode(),'verifyTerminal = async () => {},',
+                'verifyTerminal = async () => {}, tickerCaptureFactory = null,')
+    source=once(source,'capture=captureM30(guarded,evaluatedAt,now);',
+                'capture=captureM30(tickerCaptureFactory?.(guarded,evaluatedAt,now) ?? guarded,evaluatedAt,now);')
+    files[manual]=source.encode()
+    server=PREFIX+'server.mjs'
+    route_source=(profile/'server.mjs').read_text()
+    start=route_source.index("      } else if (request.method === 'GET' && url.pathname === '/api/shadow-market')")
+    end=route_source.index("      } else if (request.method === 'GET' && url.pathname === '/api/compass')",start)
+    routes=route_source[start:end].replace('liveController?.shadowTickerBroker','liveController?.readShadowTicker').replace('liveController.shadowTickerBroker.read(','liveController.readShadowTicker(')
+    marker="      } else if (request.method === 'GET' && request.url === '/api/compass-shadow?profile=M30') {"
+    files[server]=once(files[server].decode(),marker,routes+marker).encode()
+    for name in ['observe.mjs','supervisor-control.mjs','observe-wide.mjs']:
         files[PREFIX+'shadow/'+name]=(HERE/name).read_bytes()
+    for name in ['bars.mjs','m30-kline-source.mjs','m30-shadow-producer.mjs',
+                 'market-handoff-client.mjs','ticker-http-client.mjs']:
+        source=(ROOT/'shadow'/name).read_text()
+        source=source.replace('../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/','../')
+        source=source.replace('../runtime/r1/trading-core/services/trading-core/scripts/','../../../scripts/')
+        files[PREFIX+'shadow/'+name]=source.encode()
     manifest=(json.dumps({'schemaVersion':1,'files':[
         dict(path=k,sha256=sha(v),size=len(v),mode=292) for k,v in sorted(files.items())]},
         separators=(',',':'))+'\n').encode()

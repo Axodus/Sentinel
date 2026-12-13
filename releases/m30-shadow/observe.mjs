@@ -80,6 +80,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const control=supervisorControl(process.stdin,process.stdout);
   try {
     const ips=process.argv.slice(2);
+    const wide=ips.at(-1)==='--wide';
+    if(wide)ips.pop();
     const checkOnly=ips.at(-1)==='--check';
     if(checkOnly)ips.pop();
     await route(ips,control);
@@ -87,11 +89,33 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
       console.log('TRANSIENT_ROUTE_PRECHECK_PASS');
       process.exit(0);
     }
+    if(wide){
+      const {observeWide}=await import('./observe-wide.mjs');
+      let result;
+      try{
+        result=await observeWide({clock:Date.now,wait:sleep,openSocket:url=>new WebSocket(url),
+          report:value=>console.log(JSON.stringify(value)),checkRoute:()=>route(ips,control),
+          readReference:async()=>{
+            const response=await fetch('http://127.0.0.1:4177/api/state?profile=M30',
+              {redirect:'error',signal:AbortSignal.timeout(4000)});
+            check(response.ok);
+            return response.json();
+          }});
+      }catch(error){
+        const code=typeof error.message==='string'&&/^M30_[A-Z_]+$/.test(error.message)
+          ?error.message:'M30_WIDE_UNVERIFIED';
+        console.log(JSON.stringify({event:'SHADOW_WIDE_DEGRADED',code}));
+        result='DEGRADED';
+      }
+      console.log(JSON.stringify({event:'SHADOW_FINISHED',result,at:iso(Date.now())}));
+      if(result!=='CURRENT')process.exitCode=2;
+    }else{
     pool=evaluator(1);
     const result=await observe({read:local,clock:Date.now,wait:sleep,openSocket:url=>new WebSocket(url),
       evaluate:pool.evaluate,report:v=>console.log(JSON.stringify(v)),checkRoute:()=>route(ips,control)});
     console.log(JSON.stringify({event:'SHADOW_FINISHED',result,at:iso(Date.now())}));
     if(result!=='CURRENT')process.exitCode=2;
+    }
   }catch{
     console.error(JSON.stringify({event:'SHADOW_UNVERIFIED',at:iso(Date.now())}));
     process.exitCode=2;

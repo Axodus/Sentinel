@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]:-./apply.sh}")"
 umask 077
 action=${1:-apply}
 case "$action" in
-  apply|rollback) printf '%s\n' 'SHADOW_OWNER_NOT_BOUND' >&2; exit 2;;
+  apply|observe|rollback) launch=(/usr/bin/sudo /usr/bin/python3 -IB);;
   validate) launch=(/usr/bin/python3 -IB);;
   *) exit 2;;
 esac

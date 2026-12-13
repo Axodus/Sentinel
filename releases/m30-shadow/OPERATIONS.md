@@ -1,38 +1,44 @@
 # Compass M30 rollover trial
 
-## Successor transaction fixture
+## Wide M30 successor
 
-The current checkout validates transaction mechanics against the immutable
-`cb8a0a857098aba17ebe5e87f348b265ba0f2794ced96ea13ae734858b1f78cd`
-predecessor. Pass the directory containing that exact `SENTINEL-SHADOW.tar.gz`
-to `bash releases/m30-shadow/verify.sh`. The generated files in `out/` are
-test fixtures. Their wrapper refuses apply and rollback before privilege escalation.
-The transaction tests simulate systemd with temporary state.
+Build against the immutable `cb8a0a857098aba17ebe5e87f348b265ba0f2794ced96ea13ae734858b1f78cd`
+predecessor. Pass the directory containing its `SENTINEL-SHADOW.tar.gz` to
+`bash releases/m30-shadow/verify.sh`. The tests use synthetic data and a
+simulated service manager. The packaged Node entry runs with the real
+producer, injected clock and I/O, and the supervisor over pipes.
 
-The installed Compass scope covers closed candles. The wide M30 collector
-also needs exchange metadata and depth. At weight two per depth read,
-517 instruments need 1,034 weight for depth alone. The existing Compass
-budget is ten per minute. A complete parallel run with that budget needs
-a protected handoff of those inputs from the Sentinel collector at the same
-cutoff. The checkout captures exchange metadata and per-symbol depth when the
-Sentinel collector decodes their responses. The scoped loopback endpoint
-serves them by cutoff while the round is still running. Absent fields,
-missing symbols, old cutoffs and revoked authority fail closed. This path
-does not change the collector response or bill another REST request.
+### Future operator sequence
 
-Run `node --test test/shadow-market-service.test.mjs test/shadow-m30-history.test.mjs test/ticker-service-entry.test.mjs`
-from the repository root. The service fixture compares 517 symbols with
-the same cutoff. Its synthetic clock puts metadata at 60 ms and the first
-and last depth responses at 5,250 and 10,410 ms. This fixture feeds the new
-WebSocket finals after depth arrives. It does not establish faster arrival
-or a production latency target. The separate 517-symbol cache fixture
-checks that reusing the previous 12-bar window cannot substitute for a
-missing new WebSocket final. A real shadow classification still depends on
-the latest required depth response, which the Sentinel baseline requests after
-its candle screen. The existing transient observation still subscribes to M5
-for the comparison cohort. It needs a contiguous independently received M30
-window for the wide universe before it can use the producer and publish a
-validated real observation.
+Run from the verified delivery directory. The wrapper verifies the bundle
+again inside its privileged process. The stage preserves the existing REST
+dashboard, automatic watchdog, histories and budget. The legacy comparison
+observer remains available at its existing Node entry without `--wide`.
+
+1. Run `sha256sum -c SHA256SUMS` and `bash apply.sh validate`.
+2. Before apply, the administrator must provide an independently approved
+   `/etc/axodus/sentinel/m30-shadow-read-v1.json`, mode `0440`, owned
+   by root with the Sentinel service group. It must bind the exact successor
+   package and have a validity window of at most one hour. The updater
+   refuses missing, stale or mismatched scope before starting a unit.
+3. Run `bash apply.sh apply` in the supported maintenance window. This
+   starts the successor but does not launch the trial.
+4. Wait for the successor to complete one Sentinel round. It supplies
+   contiguous closed M30 history from its existing requests. With at least
+   60 seconds before the subsequent close and enough scope to cover the
+   trial deadline, run `bash apply.sh observe`. The scoped transient unit
+   subscribes to the wide universe and requires one new closed WebSocket
+   frame per symbol. An incomplete or changed universe, missing inputs or a
+   comparison mismatch cannot yield CURRENT.
+5. To restore the predecessor, run `bash apply.sh rollback` in the
+   supported maintenance window after the current close is persisted.
+
+The observer publishes its own snapshot only to temporary storage and emits
+the comparative result and timings to the invoking terminal. It records
+the close to last WebSocket frame, metadata, ticker, depth and snapshot
+separately. REST supplies only the reference classification. The shared
+ticker and depth evidence still comes from the Sentinel REST collector.
+The default dashboard remains the source displayed to users.
 
 ## Historical release record
 
