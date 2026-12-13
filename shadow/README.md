@@ -241,3 +241,18 @@ matched the release classifier, bridge, provider and four collector files below.
 | runtime/r1/.../scripts/asset-selection-public-adapter-r1m3.mjs | 36c7f5b3bf5be249f5692ea974f9990ce0efd29d511368e3195f9cc85eaf8073 |
 | runtime/r1/.../dev/sentinel-profile-watch/m30-wide-round.mjs | 68bcf17e840ddfabe2cea5367262fdd313428ea3c1f9514a15e2e64bb125215f |
 | runtime/r1/.../dev/sentinel-profile-watch/receipt-read-model.mjs | 1933401bd0a299411279303af4545f0ab814bf7a8ccc1340d8cd52a92c0e9f6f |
+
+### M30 stream and WATCH warm-up
+
+The synthetic shadow subscribes to closed 5m and 30m frames for eligible and
+WATCH instruments. WATCH evidence is cached but never published as a Compass
+decision. A completed, current Sentinel snapshot must first promote the pair.
+Only contiguous closed bars advance a series. Gaps require the existing metered
+REST repair, which yields to Sentinel and honors the shared circuit breaker.
+The comparison fixture uses identical candle values and the same cutoff for
+WebSocket and REST paths. It checks the resulting state and reasons.
+
+M30 kline arrival is not an eligibility snapshot. The wide collector also uses
+exchange information, 24-hour ticker and order book data. The isolated replay
+does not replace those inputs or qualify a live route. Live coverage and latency
+remain unmeasured by these fixtures.

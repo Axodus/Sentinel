@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { webSocketTransport } from '../shadow/websocket.mjs';
 import { replay } from '../shadow/session.mjs';
-import { frame, pairs, target, universe, m30Handoff } from '../shadow/playback.mjs';
+import { frame, row, pairs, target, universe, m30Handoff } from '../shadow/playback.mjs';
 import { M5,M30,cutoff,iso } from '../shadow/bars.mjs';
 
 const symbol=pairs[0];
@@ -318,4 +318,42 @@ test('demo --m30 shows 42 bound results and does not serve raw capture data', {t
   assert.ok(view.results.every(r=>r.m30CloseAt===view.sentinelCloseAt &&
     r.m30Basis==='SENTINEL_RECEIVED_AT' && Date.parse(r.m30ReceivedAt)>Date.parse(view.sentinelCloseAt)));
   assert.doesNotMatch(JSON.stringify(view),/authorizationId|snapshotKey|market:sha256|takerBuyQuoteVolume/);
+});
+
+
+test('WATCH warms both streams and promotes only after the new M30 snapshot',async t=>{
+  const {app,time,clock,socket,requests}=await setup(t);
+  const watch=universe(clock(),[symbol]);watch.rows[0].state='WATCH';
+  await app.update(watch);await app.repair();
+  assert.equal(app.view().eligible,0);
+  assert.deepEqual(socket.channel().streams,[symbol.toLowerCase()+'@kline_5m',symbol.toLowerCase()+'@kline_30m']);
+  for(const n of [0,1,2]){time.now=target+n*M5+300;await socket.send(frame(symbol,target+n*M5));}
+  const boundary=cutoff(target,M30)+M30;time.now=boundary+300;
+  const [t0,o,h,l,c,v,T,q,n,V,Q]=row(symbol,M30,boundary);
+  const raw=JSON.stringify({stream:symbol.toLowerCase()+'@kline_30m',data:{e:'kline',E:boundary+30,s:symbol,k:{t:t0,T,s:symbol,i:'30m',o,h,l,c,v,q,n,V,Q,x:true}}});
+  await socket.send(raw);await socket.send(raw);await socket.send(frame(symbol,boundary));
+  assert.equal(app.view().covered,0);
+  time.now=boundary+1100;await app.update(universe(clock(),[symbol]));
+  assert.equal(app.view().eligible,1);assert.equal(app.view().covered,1);
+  assert.equal(app.view().results[0].m30CloseAt,iso(boundary));
+  assert.equal(app.view().results[0].m30Basis,'WS_FINAL_RECEIVED_AT');
+  assert.equal(requests.length,2);
+});
+
+
+test('M30 WebSocket and REST repair agree on identical closed bars and cutoff',async t=>{
+  const a=await setup(t), b=await setup(t);
+  await a.app.repair();await b.app.repair();
+  for(const n of [0,1,2]){for(const sim of [a,b]){sim.time.now=target+n*M5+200;await sim.socket.send(frame(symbol,target+n*M5));}}
+  const boundary=cutoff(target,M30)+M30;
+  for(const sim of [a,b]){sim.time.now=boundary+200;await sim.socket.send(frame(symbol,boundary));}
+  const [t0,o,h,l,c,v,T,q,n,V,Q]=row(symbol,M30,boundary);
+  const raw=JSON.stringify({stream:symbol.toLowerCase()+'@kline_30m',data:{e:'kline',E:boundary+30,s:symbol,k:{t:t0,T,s:symbol,i:'30m',o,h,l,c,v,q,n,V,Q,x:true}}});
+  await a.socket.send(raw);
+  for(const sim of [a,b]){sim.time.now=boundary+1100;await sim.app.update(universe(sim.clock(),[symbol]));}
+  assert.equal(b.app.view().covered,0);await b.app.repair();
+  const x=a.app.view().results[0],y=b.app.view().results[0];
+  assert.equal(x.state,y.state);assert.deepEqual(x.reasons,y.reasons);
+  assert.equal(x.m5CloseAt,y.m5CloseAt);assert.equal(x.m30CloseAt,y.m30CloseAt);
+  assert.equal(a.requests.length,2);assert.equal(b.requests.length,3);
 });

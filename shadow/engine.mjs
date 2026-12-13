@@ -9,7 +9,7 @@ const empty = (symbol, side, reason) => ({ symbol, side, state:'UNKNOWN', reason
 // The transport receives only stream identifiers. There is no network implementation here.
 export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, publish = () => {} }) {
   const series = new Map(), jobs = new Map(), decisions = new Map();
-  let members = new Map(), generation = 0, connection = 0, session, snapshot, binding;
+  let members = new Map(), tracked = new Set(), generation = 0, connection = 0, session, snapshot, binding;
   let connected = false, request, repairJob, restStatus = 'IDLE', cursor = 0, revision = 0;
   const eligible = () => snapshot && Date.parse(snapshot.lastRound.closeAt) === cutoff(clock(),M30)
     && Date.parse(snapshot.lastRound.finishedAt) <= clock();
@@ -93,23 +93,25 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     const id = ++connection;
     session?.close();
     connected = false;
-    if (!eligible() || !members.size) return;
-    session = socket.connect([...members.keys()].map(stream), {
+    if (!eligible() || !tracked.size) return;
+    session = socket.connect([...tracked].flatMap(symbol=>[stream(symbol), symbol.toLowerCase()+'@kline_30m']), {
       open() { if (id === connection) { connected = true; emit(); } },
       close() { if (id === connection) { connected = false; emit(); } },
       message(raw) {
         const time = clock(), token = generation;
         if (id !== connection || !connected) return;
         let frame;
-        try { frame = finalFrame(raw,time); } catch { return; }
+        let step=M5;
+        try { const parsed=JSON.parse(raw); if ((parsed.data??parsed).k?.i==='30m') step=M30;
+          frame = finalFrame(raw,time,step); } catch { return; }
         const {symbol,bar} = frame;
         // At an M30 boundary a subscribed final may precede the new
         // universe. Cache only that boundary bar; classify still requires
         // fresh eligibility and both windows for the new cutoff.
         const boundary = Date.parse(snapshot.lastRound.closeAt)+M30;
-        if (!members.has(symbol) || (!eligible() &&
+        if (!tracked.has(symbol) || (!eligible() &&
           !(Date.parse(bar.closeAt) === boundary && time >= boundary && time < boundary+M5))) return;
-        return enqueue(symbol,() => merge(symbol,M5,[bar],token));
+        return enqueue(symbol,() => merge(symbol,step,[bar],token));
       },
     });
   }
@@ -119,7 +121,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     ++connection;
     session?.close(); session = null; connected = false;
     request?.abort();
-    decisions.clear(); members.clear(); snapshot = null;
+    decisions.clear(); members.clear(); tracked.clear(); snapshot = null;
     const r = state?.lastRound;
     if (state?.synthetic !== true || state.source !== 'RECORDED_BINANCE_USDM_PUBLIC' ||
         state.mode !== 'RECORDED_R1M3' || state.health !== 'VALID_DATA' || r?.terminalState !== 'COMPLETED' ||
@@ -132,9 +134,10 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     binding = snapshotKey(snapshot);
     members = new Map(snapshot.rows.filter(x => x?.state === 'ELIGIBLE' && !x.skipped && symbolOK(x.symbol) &&
       x.lastObservedAt === r.closeAt && ['LONG','SHORT'].includes(x.direction)).map(x=>[x.symbol,x.direction]));
-    for (const symbol of series.keys()) if (!members.has(symbol)) series.delete(symbol);
+    tracked = new Set(snapshot.rows.filter(x => ['ELIGIBLE','WATCH'].includes(x?.state) && !x.skipped && symbolOK(x.symbol) && x.lastObservedAt === r.closeAt).map(x=>x.symbol));
+    for (const symbol of series.keys()) if (!tracked.has(symbol)) series.delete(symbol);
     emit();
-    await Promise.all([...members.keys()].map(symbol => enqueue(symbol,async () => {
+    await Promise.all([...tracked].map(symbol => enqueue(symbol,async () => {
       if (generation !== token) return;
       if (!series.has(symbol)) {
         const [m5,m30] = await Promise.all([M5,M30].map(step=>cache.load(symbol,step)));
@@ -165,8 +168,8 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
   async function reconcile() {
     const token = generation;
     if (priority()) { restStatus = 'SENTINEL_PRIORITY'; return; }
-    if (!eligible() || !members.size) return;
-    const symbols = [...members.keys()];
+    if (!eligible() || !tracked.size) return;
+    const symbols = [...tracked];
     const start = cursor % symbols.length;
     let count = 0;
     restStatus = 'IDLE';
