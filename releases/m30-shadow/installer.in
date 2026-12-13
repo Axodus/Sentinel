@@ -1,0 +1,798 @@
+#!/usr/bin/env python3
+"""Install the Compass shadow tap and measure one M30 boundary."""
+import argparse
+import hashlib
+import http.client
+import io
+import ipaddress
+import json
+import os
+import pwd
+import shutil
+import socket
+import stat
+import subprocess
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+BASE = "8207730560997c7f1f287c82e6b9daa1799ea1a02c5f3b99b0b18d48600ab791"
+BASE_MANIFEST = "919b7dc36c2dbce1b37dcc88ca29b12151b6a7b917824a97899010eec16dc03e"
+PACKAGE = "@PACKAGE@"
+MANIFEST = "@MANIFEST@"
+OLD = "/opt/axodus/sentinel-profile-watch-dev-v1-compass-meter-r2-ui-v2-watchdog-continuous-r1-compass-hot-v03-paper-m1-v1"
+NEW = OLD + "-shadow1"
+PAPER = "/etc/axodus/sentinel/paper-m1-v1.json"
+UNIT = "/etc/systemd/system/sentinel-profile-watch-dev-v1.service"
+POLICY = "/etc/axodus/sentinel/sentinel-profile-watch-dev-v2.json"
+SCOPE = "/etc/axodus/sentinel/compass-public-read-v1.json"
+STATE = "/var/lib/axodus/sentinel/sentinel-profile-watch-dev-v1"
+SERVICE = Path(UNIT).name
+WORKDIR = "trading-core/services/trading-core"
+PROFILE = WORKDIR + "/dev/sentinel-profile-watch"
+WATCHDOG = PROFILE + "/m30-close-watchdog.mjs"
+SERVER = PROFILE + "/server.mjs"
+CONTROLLER = PROFILE + "/dev-service-successor-v1.mjs"
+COMPASS = WORKDIR + "/compass"
+COMPASS_DELTA = {f"{COMPASS}/{name}" for name in ("compass.py", "bridge.mjs", "evidence-provider.mjs")}
+OBSERVER = f"{COMPASS}/m5-hot-trial.mjs"
+MODEL = "COMPASS_M5_TREND_V0_3_PULLBACK_HOT"
+PREDECESSOR_MODEL = MODEL
+CONTINUOUS = "SENTINEL_DEV_INSTALL_CONTINUOUS_V3"
+LIMITS = {"requests": 2002, "durationMs": 600000, "shortlist": 1000,
+          "closedM30Candles": 50, "retries": 0}
+ARCHIVE = Path(__file__).resolve().with_name("SENTINEL-SHADOW.tar.gz")
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def p(root, absolute):
+    return Path(root) / absolute.lstrip("/")
+
+
+def json_bytes(value):
+    return (json.dumps(value, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+
+
+def binding(package, manifest):
+    return {"schemaVersion": 1, "packageSha256": package, "manifestSha256": manifest}
+
+
+def read_regular(file, mode, uid, gid):
+    with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid) != (mode, uid, gid)
+                or info.st_size > 2_000_000):
+            raise RuntimeError("TRUSTED_FILE_INVALID")
+        return handle.read(2_000_001)
+
+
+def manifest_entries(data, count):
+    manifest = json.loads(data)
+    entries = {entry["path"]: entry for entry in manifest["files"]}
+    if manifest["schemaVersion"] != 1 or len(entries) != count or len(manifest["files"]) != count:
+        raise RuntimeError("MANIFEST_FILESET_INVALID")
+    return entries
+
+
+def verify_payload(entries, files):
+    if entries.keys() != files.keys():
+        raise RuntimeError("PAYLOAD_FILESET_MISMATCH")
+    for name, data in files.items():
+        entry = entries[name]
+        if (entry["mode"], entry["sha256"], entry["size"]) != (0o444, sha(data), len(data)):
+            raise RuntimeError("PAYLOAD_HASH_MISMATCH")
+
+
+def unpack(data):
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        for item in archive:
+            if (not item.isfile() or item.name in files or item.name.startswith("/")
+                    or any(part in {"", ".", ".."} for part in item.name.split("/"))
+                    or (item.mode, item.uid, item.gid) != (0o444, 0, 0)):
+                raise RuntimeError("ARCHIVE_MEMBER_INVALID")
+            files[item.name] = archive.extractfile(item).read()
+    return files.pop("MANIFEST.json", b""), files
+
+
+def verify_archive(data):
+    digest = sha(data)
+    if digest != PACKAGE:
+        raise RuntimeError("PACKAGE_HASH_MISMATCH")
+    manifest, files = unpack(data)
+    if sha(manifest) != MANIFEST:
+        raise RuntimeError("MANIFEST_HASH_MISMATCH")
+    verify_payload(manifest_entries(manifest, 44), files)
+    return manifest, files
+
+
+def verify_runtime_contract(files):
+    watchdog = files[WATCHDOG]
+    runtime = files[CONTROLLER]
+    if (sha(watchdog) != "ea678c95a958be02ffa95e56ba9bf7388f71d9f21fdb36125a7f9fcfb27d1a94"
+            or runtime.count(f"stage: '{NEW}',".encode()) != 1
+            or f"  '{BASE}',".encode() not in runtime
+            or MODEL.encode() not in files[OBSERVER]):
+        raise RuntimeError("SEALED_RUNTIME_CONTRACT_MISMATCH")
+
+
+def verify_delta(original, files):
+    if (files.keys() != original.keys() | {PROFILE + "/shadow/" + name + ".mjs"
+            for name in ("bars","m30-evidence","evaluator","feed","compare","observe")}
+            or {name for name, data in original.items() if files[name] != data} != {
+                SERVER, CONTROLLER, PROFILE + "/manual-public-r1m3.mjs"}
+            or files[CONTROLLER] != successor_controller(original[CONTROLLER])):
+        raise RuntimeError("UNEXPECTED_PAYLOAD_DELTA")
+    verify_runtime_contract(files)
+
+
+def successor_controller(original):
+    stage = f"stage: '{OLD}',".encode()
+    marker = b"const LEGACY_PACKAGE_SHA256S = Object.freeze([\n"
+    if original.count(stage) != 1 or original.count(marker) != 1 or BASE.encode() in original:
+        raise RuntimeError("PREDECESSOR_CONTROLLER_CONTRACT_MISMATCH")
+    marker_mock = b"return { get: async (path, query, timeout, signal) => {"
+    if original.count(marker_mock)!=1:
+        raise RuntimeError("TRANSPORT_WRAPPER_MISMATCH")
+    original = original.replace(marker_mock, b"return { offlineMock: offlineMock && upstream.offlineMock === true, get: async (path, query, timeout, signal) => {")
+    return original.replace(stage, f"stage: '{NEW}',".encode()).replace(
+        marker, marker + f"  '{BASE}',\n".encode())
+
+
+def trusted_directory(directory, uid, gid=None, mode=None):
+    info = directory.lstat()
+    actual_mode = stat.S_IMODE(info.st_mode)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or actual_mode & 0o022
+            or (gid is not None and info.st_gid != gid)
+            or (mode is not None and actual_mode != mode)):
+        raise RuntimeError("TRUSTED_DIRECTORY_INVALID")
+
+
+def verify_stage(stage, uid, gid, package=BASE, manifest_hash=BASE_MANIFEST):
+    trusted_directory(stage, uid, gid, 0o755)
+    current = json.loads(read_regular(stage / "STAGE-BINDING.json", 0o444, uid, gid))
+    data = read_regular(stage / "MANIFEST.json", 0o444, uid, gid)
+    if current != binding(package, manifest_hash) or sha(data) != manifest_hash:
+        raise RuntimeError("STAGE_BINDING_MISMATCH")
+    entries = manifest_entries(data, 38 if package == BASE else 44)
+    files = {}
+    for item in stage.rglob("*"):
+        if stat.S_ISDIR(item.lstat().st_mode):
+            trusted_directory(item, uid, gid, 0o555)
+        elif item.parent != stage or item.name not in {"MANIFEST.json", "STAGE-BINDING.json"}:
+            files[item.relative_to(stage).as_posix()] = read_regular(item, 0o444, uid, gid)
+    verify_payload(entries, files)
+    return files
+
+
+def sync_dir(directory):
+    fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_descriptor(fd, data, mode, uid, gid):
+    with os.fdopen(fd, "wb") as handle:
+        if os.geteuid() == 0:
+            os.fchown(handle.fileno(), uid, gid)
+        os.fchmod(handle.fileno(), mode)
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def write_new(file, data, mode, uid, gid):
+    fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    write_descriptor(fd, data, mode, uid, gid)
+
+
+def replace(file, data, mode, uid, gid):
+    fd, tmp = tempfile.mkstemp(prefix=".sentinel-watchdog-", dir=file.parent)
+    try:
+        write_descriptor(fd, data, mode, uid, gid)
+        os.replace(tmp, file)
+        sync_dir(file.parent)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def remove_stage(stage):
+    for directory in stage.rglob("*"):
+        if directory.is_dir():
+            directory.chmod(0o755)
+    shutil.rmtree(stage)
+    sync_dir(stage.parent)
+
+
+def prepare_stage(stage, manifest, files, uid, gid):
+    stage.mkdir(mode=0o755)
+    try:
+        for name, data in files.items():
+            dest = stage / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            write_new(dest, data, 0o444, uid, gid)
+        write_new(stage / "MANIFEST.json", manifest, 0o444, uid, gid)
+        write_new(stage / "STAGE-BINDING.json", json_bytes(binding(PACKAGE, MANIFEST)), 0o444, uid, gid)
+        nested = sorted((x for x in stage.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts))
+        for directory in (*nested, stage):
+            if os.geteuid() == 0:
+                os.chown(directory, uid, gid)
+            directory.chmod(0o755 if directory == stage else 0o555)
+            sync_dir(directory)
+        sync_dir(stage.parent)
+    except BaseException:
+        remove_stage(stage)
+        raise
+
+
+def verify_workdir(stage, account):
+    # Drop both UID and GID before doing an actual chdir. The probe opens only
+    # the entry point as data and neither starts Node nor touches the network.
+    script = (
+        "import os,sys; "
+        "assert (os.geteuid(),os.getegid())==tuple(map(int,sys.argv[2:])); "
+        "os.chdir(sys.argv[1]); "
+        "open('dev/sentinel-profile-watch/server.mjs','rb').close()"
+    )
+    uid, gid = (account.pw_uid, account.pw_gid) if account else (os.geteuid(), os.getegid())
+    identity = {"user": uid, "group": gid, "extra_groups": []} if account else {}
+    try:
+        subprocess.run(["/usr/bin/python3", "-IB", "-c", script, str(stage / WORKDIR),
+                        str(uid), str(gid)], check=True, capture_output=True, timeout=5, **identity)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("WORKING_DIRECTORY_ACCESS_FAILED") from error
+
+
+def verify_configuration(unit_bytes, policy, scope):
+    if (policy.get("packageSha256") != BASE or scope.get("packageSha256") != BASE
+            or not policy.get("policyId") or scope.get("sentinelPolicyId") != policy["policyId"]
+            or policy.get("schemaVersion") != 2 or policy.get("policyVersion") != CONTINUOUS
+            or policy.get("roundBudget") != "UNBOUNDED" or policy.get("expiresAt") is not None
+            or policy.get("host") != socket.gethostname() or policy.get("limits") != LIMITS
+            or policy.get("enabled") is not True or policy.get("watchdogAllowed") is not True
+            or policy.get("route") != "SYSTEMD_IP_ALLOWLIST_BINANCE_FAPI_HTTPS"
+            or scope.get("scopeVersion") != "COMPASS_PUBLIC_CLOSED_CANDLES_DEV_V1"
+            or scope.get("host") != "fapi.binance.com" or scope.get("enabled") is not True):
+        raise RuntimeError("POLICY_SCOPE_BINDING_MISMATCH")
+    unit = unit_bytes.decode()
+    required = {
+        "WorkingDirectory": f"{OLD}/{WORKDIR}",
+        "ExecStart": f"/usr/bin/node {OLD}/{SERVER} --systemd-dev-service",
+        "ReadOnlyPaths": OLD, "User": "ax-sentinel", "Group": "ax-sentinel",
+        "IPAddressDeny": "any", "PrivateNetwork": "no", "ProtectSystem": "strict",
+    }
+    for key, expected in required.items():
+        values = [line.split("=", 1)[1] for line in unit.splitlines() if line.startswith(key + "=")]
+        if values != [expected]:
+            raise RuntimeError("UNIT_CONTRACT_MISMATCH:" + key)
+    allowed = {line.split("=", 1)[1] for line in unit.splitlines() if line.startswith("IPAddressAllow=")}
+    expected = {"127.0.0.0/8", "::1/128"}
+    for address in policy["routeAddresses"] + policy["resolverAddresses"]:
+        ip = ipaddress.ip_address(address)
+        expected.add(f"{ip}/{ip.max_prefixlen}")
+    if allowed != expected or unit.count(OLD) != 3:
+        raise RuntimeError("UNIT_ROUTE_OR_STAGE_CONTRACT_MISMATCH")
+
+
+def verify_sealed_authority(stage, policy_bytes, scope_bytes):
+    """Exercise both sealed runtime validators without a collector or a resolver."""
+    code = """
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const [runtime, scopeModule, manifest, binding] = process.argv.slice(1);
+const { verifyDevServicePolicy } = await import(pathToFileURL(runtime));
+const { verifyCompassScope } = await import(pathToFileURL(scopeModule));
+const [policyText, scopeText] = JSON.parse(readFileSync(0, 'utf8'));
+const policy = JSON.parse(policyText), scope = JSON.parse(scopeText);
+if (JSON.stringify(policy) !== policyText.trim()) throw new Error('POLICY_SERIALIZATION_INVALID');
+const stageBinding = JSON.parse(readFileSync(binding, 'utf8'));
+verifyDevServicePolicy(policy, stageBinding, readFileSync(manifest), Date.now());
+verifyCompassScope(scope, policy, stageBinding.packageSha256);
+"""
+    try:
+        subprocess.run(["/usr/bin/node", "--input-type=module", "-e", code,
+                        str(stage / CONTROLLER), str(stage / COMPASS / "scope.mjs"),
+                        str(stage / "MANIFEST.json"), str(stage / "STAGE-BINDING.json")],
+                       input=json_bytes([policy_bytes.decode(), scope_bytes.decode()]),
+                       check=True, capture_output=True, timeout=8, env={"PATH": "/usr/bin:/bin"})
+    except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+        raise RuntimeError("SEALED_POLICY_SCOPE_VALIDATION_FAILED") from error
+
+
+def rebind(data):
+    if data.count(BASE.encode()) != 1:
+        raise RuntimeError("POLICY_SCOPE_DIGEST_NOT_UNIQUE")
+    return data.replace(BASE.encode(), PACKAGE.encode(), 1)
+
+
+def systemctl(*args):
+    return subprocess.run(["/usr/bin/systemctl", *args], check=True, capture_output=True,
+                          text=True, timeout=15)
+
+
+UNIT_FIELDS = ("ActiveState", "Result", "MainPID", "WorkingDirectory", "FragmentPath",
+               "User", "Group", "NeedDaemonReload", "DropInPaths", "Job", "SupplementaryGroups",
+               "PrivateNetwork", "IPAddressDeny", "IPAddressAllow", "RestrictAddressFamilies",
+               "ProtectSystem", "NoNewPrivileges")
+
+
+def unit_properties(runner):
+    reply = runner("show", SERVICE, *(f"--property={key}" for key in UNIT_FIELDS))
+    return dict(line.split("=", 1) for line in reply.stdout.splitlines() if "=" in line)
+
+
+def read_unit(runner, stage, policy):
+    fields = unit_properties(runner)
+    expected = {"WorkingDirectory": f"{stage}/{WORKDIR}", "FragmentPath": UNIT,
+                "User": "ax-sentinel", "Group": "ax-sentinel", "NeedDaemonReload": "no",
+                "DropInPaths": "", "Job": "", "SupplementaryGroups": "axodus",
+                "PrivateNetwork": "no", "ProtectSystem": "strict", "NoNewPrivileges": "yes"}
+    if (fields.keys() != set(UNIT_FIELDS) or any(fields[k] != v for k, v in expected.items())
+            or fields["ActiveState"] not in {"active", "inactive", "failed"}
+            or not fields["MainPID"].isdigit()
+            or (int(fields["MainPID"]) > 0) != (fields["ActiveState"] == "active")):
+        raise RuntimeError("EFFECTIVE_UNIT_CONTRACT_MISMATCH")
+    allow = sorted(fields["IPAddressAllow"].split())
+    deny = sorted(fields["IPAddressDeny"].split())
+    loopback = {"127.0.0.0/8", "::1/128"}
+    routes = {f"{ip}/{ip.max_prefixlen}" for ip in map(ipaddress.ip_address, policy["routeAddresses"])}
+    resolvers = set(map(ipaddress.ip_address, policy["resolverAddresses"]))
+    configured = loopback | routes | {f"{ip}/{ip.max_prefixlen}" for ip in resolvers}
+    normalized = loopback | routes | {
+        f"{ip}/{ip.max_prefixlen}" for ip in resolvers if not str(ip).startswith("127.")}
+    if (allow not in [sorted(configured), sorted(normalized)]
+            or deny not in [["any"], ["0.0.0.0/0", "::/0"]]
+            or sorted(fields["RestrictAddressFamilies"].split()) != ["AF_INET", "AF_INET6", "AF_UNIX"]):
+        raise RuntimeError("EFFECTIVE_UNIT_ROUTE_MISMATCH")
+    return fields
+
+
+def guard_maintenance(initial, root, now, state_probe, *, reverting=False):
+    # Leave time for readiness and rollback outside the scheduled close window.
+    if not 5 * 60 <= now % 1800 <= 29 * 60:
+        raise RuntimeError("M30_MAINTENANCE_WINDOW_UNAVAILABLE")
+    if initial["ActiveState"] != "active":
+        raise RuntimeError("R1_NOT_ACTIVE")
+    state = state_probe()
+    watchdog = state.get("watchdog", {})
+    if (watchdog.get("phase")=="CYCLE_CONTENTION" or watchdog.get("lastError")
+            or state.get("preflight", {}).get("status") != "PASS"
+            or state.get("source") != "BINANCE_USDM_PUBLIC_REST"
+            or state.get("mode") != "LIVE_DEV_PUBLIC"
+            or state.get("health") != "VALID_DATA"
+            or state.get("lastRound", {}).get("terminalState") != "COMPLETED"
+            or state.get("lastRound", {}).get("closeAt") != watchdog.get("lastHandledCloseAt")
+            or watchdog.get("policy") != CONTINUOUS or watchdog.get("enabled") is not True
+            or watchdog.get("status") != "ARMED"
+            or watchdog.get("lastHandledCloseAt") != time.strftime(
+                "%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now // 1800 * 1800))):
+        raise RuntimeError("R1_WATCHDOG_OR_CYCLE_NOT_QUIESCENT")
+    if not reverting and "rows" in state and sum(row.get("state")=="ELIGIBLE" for row in state["rows"]) > 42:
+        raise RuntimeError("SHADOW_COHORT_OVER_LIMIT")
+    guard_locks(root)
+
+
+def guard_locks(root):
+    for lock in ("store/profile-watch-cycle.lock", "shared-public-meter-v1.lock"):
+        if os.path.lexists(p(root, STATE) / lock):
+            raise RuntimeError("ACTIVE_WRITER_LOCK_PRESENT")
+
+
+def request_json(path):
+    connection = http.client.HTTPConnection("127.0.0.1", 4177, timeout=2)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        body = response.read(2_000_001)
+        if response.status != 200 or len(body) > 2_000_000:
+            raise RuntimeError("LOCAL_HTTP_RESPONSE_INVALID")
+        return json.loads(body)
+    finally:
+        connection.close()
+
+
+def read_state():
+    return request_json("/api/state?profile=M30")
+
+
+def validate_ready(state, compass, model):
+    if (state.get("preflight", {}).get("status") != "PASS"
+            or state.get("watchdog", {}).get("status") != "ARMED"
+            or state.get("watchdog", {}).get("policy") != CONTINUOUS
+            or state.get("watchdog", {}).get("enabled") is not True
+            or state.get("mode") != "LIVE_DEV_PUBLIC"
+            or compass.get("source") != "BINANCE_USDM_PUBLIC_REST"
+            or compass.get("modelVersion") != model):
+        raise RuntimeError("SERVICE_READINESS_INVALID")
+    # An empty REST cache is valid at startup. The trial reports coverage separately.
+
+
+def ready(model):
+    validate_ready(read_state(), request_json("/api/compass?profile=M30"), model)
+
+
+def wait_ready(probe):
+    deadline = time.monotonic() + 8
+    while True:
+        try:
+            return probe()
+        except (ConnectionRefusedError, ConnectionResetError, TimeoutError, http.client.RemoteDisconnected):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("SUCCESSOR_READINESS_TIMEOUT") from None
+            time.sleep(0.25)
+
+
+def audit_c06(root):
+    directory = p(root, STATE) / "c06"
+    if Path(root)==Path("/"):
+        svc=pwd.getpwnam("ax-sentinel")
+        uid,gid=svc.pw_uid,svc.pw_gid
+        for parent in directory.parent.parents:
+            trusted_directory(parent,0)
+    else:
+        uid,gid=os.geteuid(),os.getegid()
+    trusted_directory(directory.parent,uid,gid,0o700)
+    trusted_directory(directory,uid,gid,0o700)
+    trusted_directory(directory.parent/"store",uid,gid,0o700)
+    records = {}
+    for entry in directory.iterdir():
+        info = entry.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16_384:
+            raise RuntimeError("C06_STATE_UNVERIFIED")
+        records[entry.name] = sha(read_regular(entry,0o600,uid,gid))
+    return records
+
+
+def install(*, root="/", runner=None, probe=None, state_probe=None, clock=time.time,
+            uid=0, gid=0, archive=None):
+    manifest, files = verify_archive(ARCHIVE.read_bytes() if archive is None else archive)
+    verify_runtime_contract(files)
+    root = Path(root)
+    live = root == Path("/")
+    if live:
+        if (os.geteuid() != 0 or runner is not None or probe is not None
+                or state_probe is not None or clock is not time.time or archive is not None):
+            raise RuntimeError("ADMIN_REQUIRED")
+        account = pwd.getpwnam("ax-sentinel")
+        uid, gid, policy_gid = 0, 0, account.pw_gid
+        runner, probe, state_probe = systemctl, ready, read_state
+    else:
+        if runner is None or probe is None or state_probe is None:
+            raise RuntimeError("DISPOSABLE_RUNNER_AND_PROBE_REQUIRED")
+        account, policy_gid = None, gid
+
+    old, new = p(root, OLD), p(root, NEW)
+    unit, policy_path, scope_path = (p(root, name) for name in (UNIT, POLICY, SCOPE))
+    for parent in {d for item in (old, unit, policy_path, scope_path)
+                   for d in item.parents if d.is_relative_to(root)}:
+        trusted_directory(parent, uid)
+
+    if os.path.lexists(new):
+        raise RuntimeError("SUCCESSOR_CONFLICT")
+    previous = verify_stage(old, uid, gid)
+    verify_delta(previous, files)
+    configs = [(policy_path, 0o440, policy_gid), (scope_path, 0o440, policy_gid), (unit, 0o644, gid)]
+    originals = [read_regular(file, mode, uid, group) for file, mode, group in configs]
+    policy, scope = map(json.loads, originals[:2])
+    verify_configuration(originals[2], policy, scope)
+    if live and sha(originals[2]) != UNIT_SHA:
+        raise RuntimeError("UNIT_FILE_DRIFT")
+    guard_paper(root, uid, policy_gid, policy, clock())
+    verify_sealed_authority(old, *originals[:2])
+    updated = [rebind(data) for data in originals[:2]] + [originals[2].replace(OLD.encode(), NEW.encode())]
+    initial = read_unit(runner, OLD, policy)
+    guard_maintenance(initial, root, clock(), state_probe)
+    c06 = audit_c06(root)
+    prepare_stage(new, manifest, files, uid, gid)
+    changed = False
+    try:
+        verify_stage(new, uid, gid, PACKAGE, MANIFEST)
+        verify_workdir(new, account)
+        verify_sealed_authority(new, *updated[:2])
+        if live:
+            ips=route_check(policy)
+            measurement(ips,preflight=True)
+            check_trial_idle()
+            guard_paper(root,uid,policy_gid,policy,clock())
+        if (read_unit(runner, OLD, policy) != initial
+                or [read_regular(file, mode, uid, group) for file, mode, group in configs] != originals):
+            raise RuntimeError("PREDECESSOR_CHANGED_DURING_STAGE")
+        guard_maintenance(initial, root, clock(), state_probe)
+        guard_paper(root, uid, policy_gid, policy, clock())
+        # An attempted stop may succeed before its client reports a failure.
+        changed = True
+        mark("PREDECESSOR_STOP_REQUESTED", live)
+        runner("stop", SERVICE)
+        stopped = read_unit(runner, OLD, policy)
+        if stopped["MainPID"] != "0":
+            raise RuntimeError("PREDECESSOR_STOP_UNCONFIRMED")
+        guard_locks(root)
+        if audit_c06(root) != c06:
+            raise RuntimeError("C06_CHANGED_DURING_STOP")
+        for (file, mode, group), data in zip(configs, updated, strict=True):
+            replace(file, data, mode, uid, group)
+        runner("daemon-reload")
+        current = read_unit(runner, NEW, policy)
+        if [read_regular(file, mode, uid, group) for file, mode, group in configs] != updated:
+            raise RuntimeError("REBIND_READBACK_FAILED")
+        if initial["Result"] == "start-limit-hit" or current["Result"] == "start-limit-hit":
+            runner("reset-failed", SERVICE)
+        runner("start", SERVICE)
+        wait_ready(lambda: probe(MODEL))
+        if live:
+            shadow_ready()
+        if audit_c06(root) != c06:
+            raise RuntimeError("C06_CHANGED_DURING_STARTUP")
+        if read_unit(runner, NEW, policy)["ActiveState"] != "active":
+            raise RuntimeError("SUCCESSOR_NOT_ACTIVE")
+        mark("SUCCESSOR_READY", live)
+        return {"status": "SUCCESSOR_READY", "package": PACKAGE, "manifest": MANIFEST,
+                **({"pins":ips} if live else {}),
+                "model": MODEL, "watchdogPreserved": True, "paperEnabled": False}
+    except BaseException as cause:
+        if not changed:
+            remove_stage(new)
+            raise
+        try:
+            failed = unit_properties(runner)
+            runner("stop", SERVICE)
+            stopped = unit_properties(runner)
+            if stopped.get("MainPID") != "0" or stopped.get("ActiveState") not in {"inactive", "failed"}:
+                raise RuntimeError("ROLLBACK_STOP_UNCONFIRMED")
+            for (file, mode, group), data in zip(configs, originals, strict=True):
+                replace(file, data, mode, uid, group)
+            runner("daemon-reload")
+            restored = read_unit(runner, OLD, policy)
+            if restored["MainPID"] != "0":
+                raise RuntimeError("ROLLBACK_STOP_UNCONFIRMED")
+            if [read_regular(file, mode, uid, group) for file, mode, group in configs] != originals:
+                raise RuntimeError("ROLLBACK_CONFIG_UNVERIFIED")
+            limit_hit = any(fields.get("Result") == "start-limit-hit" for fields in (failed, stopped, restored))
+            if limit_hit:
+                runner("reset-failed", SERVICE)
+            if audit_c06(root) != c06:
+                raise RuntimeError("ROLLBACK_C06_CHANGED_PREDECESSOR_LEFT_STOPPED")
+            if initial["ActiveState"] == "active":
+                verify_workdir(old, account)
+                runner("start", SERVICE)
+                wait_ready(lambda: probe(PREDECESSOR_MODEL))
+                if read_unit(runner, OLD, policy)["ActiveState"] != "active":
+                    raise RuntimeError("ROLLBACK_PREDECESSOR_NOT_ACTIVE")
+            mark("PREDECESSOR_RESTORED", live)
+            remove_stage(new)
+        except Exception as rollback_error:
+            raise RuntimeError("SUCCESSOR_ROLLBACK_INCOMPLETE:" + str(rollback_error)) from cause
+        stage = (str(cause) if type(cause) is RuntimeError and str(cause).replace("_", "").isalnum()
+                 else type(cause).__name__)
+        raise RuntimeError("SUCCESSOR_ROLLED_BACK:" + stage) from cause
+
+
+UNIT_SHA = "52e9f5141ab401499e838215f8014b10abeb5d543179517c45f11a58dcb0c908"
+TRIAL = "sentinel-m30-shadow-check.service"
+SEED = "/api/compass-shadow?profile=M30"
+
+
+def guard_paper(root, uid, group, policy, now):
+    path = p(root, PAPER)
+    if not os.path.lexists(path):
+        return
+    # Never rewrite, renew or transfer a previous PAPER_M1 allowance.
+    obj = json.loads(read_regular(path, 0o440, uid, group))
+    if (obj.get("packageSha256") != BASE or obj.get("consumer") != "PAPER_M1"
+            or obj.get("sentinelPolicyId") != policy["policyId"]
+            or type(obj.get("expiresAt")) is not int or obj["expiresAt"] > now * 1000):
+        raise RuntimeError("PAPER_AUTHORITY_NOT_EXPIRED_OR_MISMATCH")
+
+
+def mark(event, live=True):
+    if live:
+        print(json.dumps({"transition": event, "atUTC": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                          "continuousObservationClaimed": False}), flush=True)
+
+
+def shadow_ready():
+    conn = http.client.HTTPConnection("127.0.0.1", 4177, timeout=5)
+    try:
+        conn.request("GET", SEED, headers={"x-sentinel-shadow": "1"})
+        r = conn.getresponse()
+        value = json.loads(r.read(6_000_001))
+        if (r.status != 200 or value.get("schema") != "COMPASS_ROLLOVER_SHADOW_V1"
+                or value.get("status") != "READY"):
+            raise RuntimeError("SHADOW_SEED_UNAVAILABLE")
+    finally:
+        conn.close()
+
+
+def addresses(host):
+    return sorted({row[4][0] for row in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)})
+
+
+def route_check(policy, resolve=addresses):
+    allowed = set(policy["routeAddresses"])
+    rest = resolve("fapi.binance.com")
+    if not rest or not set(rest).issubset(allowed):
+        raise RuntimeError("REST_ROUTE_DRIFT")
+    ips = resolve("fstream.binance.com")
+    if not ips or len(ips) > 16 or any(not public_ip(ip) for ip in ips):
+        raise RuntimeError("WSS_ROUTE_INVALID")
+    return sorted(set(ips))
+
+
+def public_ip(value):
+    ip = ipaddress.IPv4Address(value)
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+def transient_args(hosts, ips):
+    if not ips or len(ips)>16 or not all(public_ip(ip) for ip in ips):
+        raise RuntimeError("WSS_ROUTE_INVALID")
+    opts = ["DynamicUser=yes", "Restart=no", "RuntimeMaxSec=2500", "TimeoutStopSec=5",
+            "NoNewPrivileges=yes", "PrivateDevices=yes", "ProtectSystem=strict", "ProtectHome=yes",
+            "PrivateTmp=yes", "ProtectKernelTunables=yes", "ProtectControlGroups=yes",
+            "ProtectKernelModules=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes",
+            "CapabilityBoundingSet=", "UMask=0077", "RestrictAddressFamilies=AF_UNIX AF_INET",
+            "MemoryMax=256M", "TasksMax=32", "CPUQuota=50%", "KillMode=control-group",
+            "InaccessiblePaths=-/var/lib/axodus -/var/lib/axodus-public -/etc/axodus",
+            "BindReadOnlyPaths="+str(hosts)+":/etc/hosts", "IPAddressDeny=any",
+            "IPAddressAllow=127.0.0.1/32", *["IPAddressAllow="+ip+"/32" for ip in ips]]
+    return ["/usr/bin/systemd-run","--unit="+TRIAL,"--wait","--pipe","--collect","--service-type=exec",
+            *["--property="+opt for opt in opts],"/usr/bin/env","-i","PATH=/usr/bin:/bin",
+            "/usr/bin/node",NEW+"/"+PROFILE+"/shadow/observe.mjs",*ips]
+
+
+def measurement(ips, preflight=False):
+    with tempfile.TemporaryDirectory(dir="/run", prefix="compass-shadow-") as directory:
+        file = Path(directory)/"hosts"
+        content = "127.0.0.1 localhost\n"+"".join(ip+" fstream.binance.com\n" for ip in ips)
+        write_new(file, content.encode(), 0o444, 0, 0)
+        # No retry or automatic rollback after a new cycle could have consumed C06.
+        try:
+            args=transient_args(file,ips)
+            if preflight:
+                args.append("--check")
+            result = subprocess.run(args, stdin=subprocess.DEVNULL, timeout=15 if preflight else 2520)
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            systemctl("stop",TRIAL)
+            raise RuntimeError("TRIAL_INTERRUPTED") from None
+        if result.returncode:
+            raise RuntimeError("TRIAL_ROUTE_UNVERIFIED" if preflight else "TRIAL_DEGRADED_OR_UNVERIFIED")
+
+
+def check_trial_idle():
+    for attempt in range(10):
+        result = systemctl("show", TRIAL, "--property=LoadState", "--property=MainPID")
+        fields = dict(line.split("=",1) for line in result.stdout.splitlines() if "=" in line)
+        if fields.get("LoadState")=="not-found" and fields.get("MainPID")=="0":
+            return
+        time.sleep(0.2)
+    raise RuntimeError("TRANSIENT_CONFLICT")
+
+
+def rollback(*, root="/", runner=None, probe=None, state_probe=None, clock=time.time, uid=0, gid=0):
+    # Explicit later rollback is allowed only after the current close has
+    # persisted. The old controller deduplicates it via history before C06.
+    root = Path(root)
+    live = root==Path("/")
+    if live:
+        if os.geteuid()!=0 or runner or probe or state_probe or clock is not time.time:
+            raise RuntimeError("ADMIN_REQUIRED")
+        account = pwd.getpwnam("ax-sentinel")
+        uid, gid, group = 0, 0, account.pw_gid
+        runner, probe, state_probe = systemctl, ready, read_state
+        check_trial_idle()
+    else:
+        account, group = None, gid
+        if not runner or not probe or not state_probe:
+            raise RuntimeError("DISPOSABLE_RUNNER_AND_PROBE_REQUIRED")
+    old,new=p(root, OLD),p(root, NEW)
+    configs=[(p(root, POLICY),0o440,group),(p(root,SCOPE),0o440,group),(p(root,UNIT),0o644,gid)]
+    for path in (old, *(cfg[0] for cfg in configs)):
+        for parent in path.parents:
+            if parent.is_relative_to(root):
+                trusted_directory(parent,uid)
+    verify_delta(verify_stage(old,uid,gid),verify_stage(new,uid,gid,PACKAGE,MANIFEST))
+    def read():
+        return [read_regular(f,m,uid,g) for f,m,g in configs]
+    current=read()
+    reverse=[x.replace(PACKAGE.encode(),BASE.encode()) for x in current[:2]] + [
+        current[2].replace(NEW.encode(),OLD.encode())]
+    if any(rebind(a)!=b for a,b in zip(reverse[:2],current[:2])) or reverse[2].replace(OLD.encode(),NEW.encode())!=current[2]:
+        raise RuntimeError("REVERSE_BINDING_MISMATCH")
+    policy,scope=map(json.loads,reverse[:2])
+    verify_configuration(reverse[2],policy,scope)
+    if live and sha(reverse[2])!=UNIT_SHA:
+        raise RuntimeError("UNIT_FILE_DRIFT")
+    verify_sealed_authority(old,*reverse[:2])
+    verify_sealed_authority(new,*current[:2])
+    verify_workdir(old,account)
+    guard_paper(root,uid,group,policy,clock())
+    before=audit_c06(root)
+    state=state_probe()
+    guard_maintenance(read_unit(runner,NEW,policy),root,clock(),lambda:state,reverting=True)
+    store=json.loads(read_regular(p(root,STATE)/"store/profile-watch-state.json",0o600,
+        account.pw_uid if live else uid,group)) if not live else live_store(account)
+    if not any(row.get("closeAt")==state["lastRound"]["closeAt"] for row in store["profiles"]["M30"]["history"]):
+        raise RuntimeError("ROLLBACK_CLOSE_NOT_PERSISTED")
+    def switch(target, data):
+        failed=unit_properties(runner)
+        runner("stop",SERVICE)
+        after=unit_properties(runner)
+        if after.get("MainPID")!="0" or after.get("ActiveState") not in {"inactive","failed"}:
+            raise RuntimeError("ROLLBACK_STOP_UNCONFIRMED")
+        guard_locks(root)
+        if audit_c06(root)!=before:
+            raise RuntimeError("ROLLBACK_C06_CHANGED")
+        for (path,mode,g),raw in zip(configs,data,strict=True):
+            replace(path,raw,mode,uid,g)
+        runner("daemon-reload")
+        restored=read_unit(runner,target,policy)
+        if read()!=data or restored["MainPID"]!="0":
+            raise RuntimeError("ROLLBACK_READBACK_FAILED")
+        if any(v["Result"]=="start-limit-hit" for v in (failed,after,restored)):
+            runner("reset-failed",SERVICE)
+        runner("start",SERVICE)
+        wait_ready(lambda:probe(MODEL))
+        if read_unit(runner,target,policy)["ActiveState"]!="active":
+            raise RuntimeError("ROLLBACK_NOT_ACTIVE")
+    if read()!=current:
+        raise RuntimeError("ROLLBACK_CONFIG_CHANGED")
+    guard_maintenance(read_unit(runner,NEW,policy),root,clock(),state_probe,reverting=True)
+    try:
+        switch(OLD,reverse)
+    except BaseException:
+        switch(NEW,current)
+        raise
+    return {"status":"PREDECESSOR_RESTORED","package":BASE,"successorPreserved":True}
+
+
+def live_store(account):
+    path=p("/",STATE)/"store/profile-watch-state.json"
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as f:
+        info=os.fstat(f.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size>8_000_000 or
+            (info.st_uid,info.st_gid,stat.S_IMODE(info.st_mode))!=(account.pw_uid,account.pw_gid,0o600)):
+            raise RuntimeError("STORE_UNTRUSTED")
+        return json.load(f)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action",choices=["validate","apply","rollback"])
+    action=parser.parse_args().action
+    installed=False
+    try:
+        _, files=verify_archive(ARCHIVE.read_bytes())
+        verify_runtime_contract(files)
+        if action=="validate":
+            print(json.dumps({"status":"PACKAGE_VALIDATED","package":PACKAGE,"manifest":MANIFEST}))
+            return 0
+        if os.geteuid()!=0:
+            raise RuntimeError("ADMIN_REQUIRED")
+        if action=="rollback":
+            print(json.dumps(rollback()))
+            return 0
+        check_trial_idle()
+        mark("INSTALL_PREFLIGHT")
+        status=install()
+        installed=True
+        ips=status.pop("pins")
+        print(json.dumps(status),flush=True)
+        measurement(ips)
+        check_trial_idle()
+        mark("SHADOW_COMPLETE")
+        return 0
+    except (OSError,RuntimeError,subprocess.SubprocessError,ValueError) as error:
+        reason=str(error) if type(error) is RuntimeError else type(error).__name__
+        print(json.dumps({"status":"INSTALLED_TRIAL_UNVERIFIED" if installed else "BLOCKED","reason":reason}))
+        return 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
