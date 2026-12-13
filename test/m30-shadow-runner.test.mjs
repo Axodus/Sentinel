@@ -27,7 +27,7 @@ test('transient session consumes M30 frames and forwards its own snapshot',async
  const target=1800000000000,bar=[target-M30,'100','101','99','100','1',target-1,'100',1,'0','50'];
  const [t,o,h,l,c,v,T,q,n,V,Q]=bar;
  const frame=JSON.stringify({stream:'fix01usdt@kline_30m',data:{e:'kline',s:'FIX01USDT',E:target,k:{s:'FIX01USDT',i:'30m',x:true,t,T,o,h,l,c,v,q,n,V,Q}}});
- let captured;const runner={receive:()=>true,run:async()=>({closeAt:new Date(target).toISOString(),latencyMs:{closeToSnapshot:1},state:{rows:[]}})};
+ let captured;const runner={receive:()=>true,run:async()=>({closeAt:new Date(target).toISOString(),latencyMs:{closeToSnapshot:1},result:{status:'SUCCESS_WITH_CANDIDATES'},state:{rows:[]}})};
  const output=await runTransientSession({runner,target,clock:()=>target+1,frames:(async function*(){yield frame;})(),compare:async snapshot=>{captured=snapshot;return 'MATCH';}});
  assert.equal(output.comparison,'MATCH');assert.equal(output.accepted,1);assert.equal(captured.closeAt,output.closeAt);
 });

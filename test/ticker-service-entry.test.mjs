@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';import {execFile} from 'node:child_process';import {promisify} from 'node:util';
 import {createDevServiceController} from '../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/dev-service-successor-v1.mjs';
 import {startProfileWatchServer} from '../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/server.mjs';
 import {ProfileWatchStore} from '../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/profile-watch.mjs';
@@ -15,6 +15,8 @@ test('service delivers ticker during admitted round through local scoped broker'
  const app=await startProfileWatchServer({port:0,readModelPath:model,liveController:controller,initialPreflight:{status:'PASS'},publishLiveReceipt:async()=>{}});
  const pending=controller.run();try{await ready;assert.equal(controller.isActive(),true);const url=app.address+'/api/shadow-ticker?closeAt='+encodeURIComponent(new Date(close).toISOString());
  assert.equal((await fetch(url)).status,403);const headers={'x-sentinel-shadow':'1'};assert.equal((await fetch(url,{headers:{...headers,origin:'https://outside.invalid'}})).status,403);assert.equal((await fetch(app.address+'/api/shadow-ticker?closeAt='+encodeURIComponent(new Date(close-1800000).toISOString()),{headers})).status,503);const response=await fetch(url,{headers});assert.equal(response.status,200);assert.equal((await response.json()).rows[0].symbol,'FIX01USDT');
+ const child="import {tickerReader} from './shadow/ticker-http-client.mjs';const read=tickerReader({port:Number(process.argv[1]),clock:()=>1800000001000});const x=await read('2027-01-15T08:00:00.000Z');console.log(x.rows[0].symbol);";
+ const output=await promisify(execFile)(process.execPath,['--input-type=module','-e',child,String(new URL(app.address).port)]);assert.equal(output.stdout.trim(),'FIX01USDT');
  allowed=false;assert.equal((await fetch(url,{headers})).status,503);
  }finally{release();await pending;await app.close();await rm(dir,{recursive:true,force:true});}
 });

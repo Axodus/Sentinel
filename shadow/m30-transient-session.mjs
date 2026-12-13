@@ -12,6 +12,8 @@ export async function runTransientSession({runner,target,clock=Date.now,frames,c
  if(!accepted||clock()<target)throw Error('TRANSIENT_M30_EVIDENCE_MISSING');
  const snapshot=await runner.run(target);
  if(snapshot.closeAt!==new Date(target).toISOString())throw Error('TRANSIENT_SNAPSHOT_CUTOFF_MISMATCH');
+ if (!['SUCCESS_WITH_CANDIDATES','SUCCESS_NO_ELIGIBLE_CANDIDATES'].includes(snapshot.result?.status))
+  throw Error('TRANSIENT_SHADOW_COLLECTION_FAILED');
  const comparison=await compare(snapshot);
  const result={event:'SHADOW_PRODUCER_FINISHED',source:'ISOLATED_M30_SHADOW',closeAt:snapshot.closeAt,
   received,accepted,latencyMs:snapshot.latencyMs,comparison};
