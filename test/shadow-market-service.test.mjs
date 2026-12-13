@@ -13,7 +13,7 @@ import {M30, iso} from '../shadow/bars.mjs';
 test('live service read path feeds the wide producer before baseline publication', async () => {
   const root = await mkdtemp(join(tmpdir(), 'shadow-market-test-'));
   const target = 1_800_000_000_000;
-  const symbols = ['FIX01USDT', 'FIX02USDT'];
+  const symbols = Array.from({length:517},(_,i)=>`FIX${String(i+1).padStart(3,'0')}USDT`);
   let at = target + 50, authorized = true, baselineDone = false;
   const clock = () => at;
   const capture = createShadowMarketCapture(clock);
@@ -41,13 +41,24 @@ test('live service read path feeds the wide producer before baseline publication
     else assert.fail(path);
     return {status:200,json:async()=>{at+=10;return body;}};
   }};
+  const prior=target-M30;
+  at=prior+20;
+  const warm=capture.wrap({async get(){
+    return {status:200,json:async()=>Array.from({length:12},(_,i)=>candle(prior-(11-i)*M30))};
+  }},prior);
+  const historyBySymbol=new Map();
+  for(const symbol of symbols){
+    await (await warm.get('/fapi/v1/klines',{symbol,interval:'30m',limit:12,endTime:prior-1})).json();
+    historyBySymbol.set(symbol,capture.read({kind:'m30History',symbol,closeAt:iso(prior)}));
+  }
+  at=target+50;
   const tapped = capture.wrap(upstream,target);
   const baseline = createM30ShadowProducer({directory:join(root,'baseline'),clock,admit:async()=>{},
     pace:async()=>{},transport:{async get(path,query,timeout,signal) {
       const response = await tapped.get(path,query,timeout,signal);
       return {...response,async json(){
         const body=await response.json();
-        if(path.endsWith('/depth') && query.symbol===symbols[1]){lastDepth();await barrier;}
+        if(path.endsWith('/depth') && query.symbol===symbols.at(-1)){lastDepth();await barrier;}
         return body;
       }};
     }}});
@@ -66,9 +77,12 @@ test('live service read path feeds the wide producer before baseline publication
     await Promise.race([seenDepth,ongoing.then(()=>assert.fail('depth fixture never reached'))]);
     assert.equal(baselineDone,false);
     const meta=await read('exchangeInfo');
-    const depth=await Promise.all(symbols.map(symbol=>read('depth',symbol)));
+    const depth=await Promise.all([symbols[0],symbols.at(-1)].map(symbol=>read('depth',symbol)));
+    const history=await read('m30History',symbols[0]);
+    assert.equal(history.data.length,12);
+    assert.equal(history.data.at(-1)[6],target-1);
     assert.equal(Date.parse(meta.receivedAt)-target,60);
-    assert.deepEqual(depth.map(book=>Date.parse(book.receivedAt)-target),[100,110]);
+    assert.deepEqual(depth.map(book=>Date.parse(book.receivedAt)-target),[80+symbols.length*10,70+symbols.length*20]);
     await assert.rejects(read('depth','OTHERUSDT'),/UNAVAILABLE/);
     await assert.rejects(read('exchangeInfo',null,iso(target-M30)),/UNAVAILABLE/);
     const blocked={get:async()=>assert.fail('additional market dispatch')};
@@ -80,30 +94,33 @@ test('live service read path feeds the wide producer before baseline publication
         endpoints:['/fapi/v1/exchangeInfo','/fapi/v1/ticker/24hr','/fapi/v1/depth','/fapi/v1/klines']}),
       readMarket:market,readTicker:async()=>{tickerReads++;return {closeAt:iso(target),rows:tickers};}});
     const runner = makeRunner('shadow'), gap = makeRunner('gap');
-    for(const symbol of symbols) for(let i=11;i>=0;i--){
-      const end=target-i*M30;
+    for(const symbol of symbols){
+      assert.equal(runner.seed(historyBySymbol.get(symbol)),true);
+      assert.equal(gap.seed(historyBySymbol.get(symbol)),true);
+      const end=target;
       const [t,o,h,l,c,v,T,q,n,V,Q]=candle(end);
       const frame = JSON.stringify({stream:symbol.toLowerCase()+'@kline_30m',data:{e:'kline',s:symbol,E:end,
         k:{s:symbol,i:'30m',x:true,t,o,h,l,c,v,T,q,n,V,Q}}});
       assert.equal(runner.receive(frame),true);
-      if (symbol!==symbols[0] || i!==2) assert.equal(gap.receive(frame),true);
+      if (symbol!==symbols[0]) assert.equal(gap.receive(frame),true);
     }
     const shadow = await runner.run(target);
     assert.equal(shadow.result.status,'SUCCESS_WITH_CANDIDATES');
+    assert.equal(shadow.latencyMs.closeToSnapshot,70+symbols.length*20);
     assert.equal(baselineDone,false);
     assert.equal(tickerReads,1);
-    assert.equal(upstreamCalls.length,6);
+    assert.equal(upstreamCalls.length,2+2*symbols.length);
     const incomplete=await gap.run(target);
     assert.equal(incomplete.result.status,'COLLECTION_FAILURE');
-    assert.equal(upstreamCalls.length,6);
+    assert.equal(upstreamCalls.length,2+2*symbols.length);
     resume();
     const reference = await ongoing;
     const rows = snapshot => snapshot.state.rows.map(({symbol,state,reasons})=>({symbol,state,reasons}));
     assert.deepEqual(rows(shadow),rows(reference));
-    assert.equal(rows(shadow).length,2);
+    assert.equal(rows(shadow).length,symbols.length);
     authorized=false;
     await assert.rejects(read('depth',symbols[0]),/UNAVAILABLE/);
-    assert.equal(upstreamCalls.length,6);
+    assert.equal(upstreamCalls.length,2+2*symbols.length);
   } finally {
     resume();
     await ongoing.catch(()=>{});

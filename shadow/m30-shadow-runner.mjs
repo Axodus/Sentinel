@@ -36,9 +36,9 @@ export function createShadowRunner({directory,transport,meter=null,meterChannel=
    await check('dispatch');response=await transport.get(path,query,timeout,signal);await budget.observe(response);}
   return response;
  }};
- const producer=createM30ShadowProducer({directory,transport:guarded,clock,pace,admit:async()=>{
+ const producer=createM30ShadowProducer({directory,transport:guarded,clock,pace,requireWebSocketFinal:Boolean(readMarket),admit:async()=>{
   if(!readMarket&&isSentinelActive())throw Error('SHADOW_PREEMPTED');await check('admit');admitted=true;
  }});
- return {receive:producer.receive,async run(close){if(targetCloseAt)throw Error('SHADOW_CYCLE_BUSY');targetCloseAt=new Date(close).toISOString();
+ return {seed:producer.seed,receive:producer.receive,async run(close){if(targetCloseAt)throw Error('SHADOW_CYCLE_BUSY');targetCloseAt=new Date(close).toISOString();
   try{return await producer.run(close);}finally{admitted=false;targetCloseAt=null;}}};
 }

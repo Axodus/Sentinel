@@ -6,6 +6,7 @@ import { join } from 'node:path';
 export const M5 = 300000, M30 = 1800000;
 export const iso = t => new Date(t).toISOString();
 export const cutoff = (time, step) => Math.floor(time / step) * step;
+export const m30SymbolOK = s => typeof s === 'string' && /^[A-Z0-9]{1,20}USDT$/.test(s);
 export const symbolOK = s => typeof s === 'string' && /^[A-Z0-9]{2,20}USDT$/.test(s);
 export function check(ok) { if (!ok) throw Error('INVALID_CANDLE_EVIDENCE'); }
 const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -42,7 +43,7 @@ export function finalFrame(raw, received, step = M5) {
   check(typeof raw === 'string' && raw.length <= 16384);
   const body = JSON.parse(raw);
   const event = body.data ?? body, k = event.k;
-  check(event.e === 'kline' && symbolOK(event.s) && k.s === event.s && k.i === (step === M5 ? '5m' : '30m') && k.x === true);
+  check(event.e === 'kline' && (step === M30 ? m30SymbolOK(event.s) : symbolOK(event.s)) && k.s === event.s && k.i === (step === M5 ? '5m' : '30m') && k.x === true);
   check(!body.data || body.stream === event.s.toLowerCase() + '@kline_' + (step === M5 ? '5m' : '30m'));
   check(Number.isSafeInteger(event.E) && event.E >= k.T && event.E <= received);
   const bar = fromKline([k.t,k.o,k.h,k.l,k.c,k.v,k.T,k.q,k.n,k.V,k.Q], step, received,'WS_FINAL_RECEIVED_AT');

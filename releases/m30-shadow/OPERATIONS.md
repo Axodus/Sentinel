@@ -20,10 +20,14 @@ serves them by cutoff while the round is still running. Absent fields,
 missing symbols, old cutoffs and revoked authority fail closed. This path
 does not change the collector response or bill another REST request.
 
-Run `node --test test/shadow-market-service.test.mjs test/ticker-service-entry.test.mjs`
-from the repository root. With a synthetic clock, metadata arrived 60 ms
-after the close and the depth inputs arrived at 100 and 110 ms. These values
-come from the fixture clock. A real shadow classification still depends on
+Run `node --test test/shadow-market-service.test.mjs test/shadow-m30-history.test.mjs test/ticker-service-entry.test.mjs`
+from the repository root. The service fixture compares 517 symbols with
+the same cutoff. Its synthetic clock puts metadata at 60 ms and the first
+and last depth responses at 5,250 and 10,410 ms. This fixture feeds the new
+WebSocket finals after depth arrives. It does not establish faster arrival
+or a production latency target. The separate 517-symbol cache fixture
+checks that reusing the previous 12-bar window cannot substitute for a
+missing new WebSocket final. A real shadow classification still depends on
 the latest required depth response, which the Sentinel baseline requests after
 its candle screen. The existing transient observation still subscribes to M5
 for the comparison cohort. It needs a contiguous independently received M30

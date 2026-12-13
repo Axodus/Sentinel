@@ -145,12 +145,12 @@ export async function startProfileWatchServer({ stateDirectory, fixturePath = jo
           operationallyActionable: false, preflight: initialPreflight } : current);
       } else if (request.method === 'GET' && url.pathname === '/api/shadow-market') {
         const kind = url.searchParams.get('kind');
-        const fields = kind === 'depth' ? ['closeAt', 'kind', 'symbol'] : ['closeAt', 'kind'];
+        const fields = kind === 'exchangeInfo' ? ['closeAt', 'kind'] : ['closeAt', 'kind', 'symbol'];
         if (!liveController?.readShadowMarket || request.headers.host !== `127.0.0.1:${server.address().port}` ||
             request.headers.origin || request.headers['x-sentinel-shadow'] !== '1' ||
             [...url.searchParams.keys()].length !== fields.length ||
             fields.some(key => url.searchParams.getAll(key).length !== 1) ||
-            !['exchangeInfo', 'depth'].includes(kind)) return send(403, {error:'LOCAL_ONLY'});
+            !['exchangeInfo', 'depth', 'm30History'].includes(kind)) return send(403, {error:'LOCAL_ONLY'});
         try {
           return send(200, await liveController.readShadowMarket({kind,
             closeAt:url.searchParams.get('closeAt'), symbol:url.searchParams.get('symbol')}));

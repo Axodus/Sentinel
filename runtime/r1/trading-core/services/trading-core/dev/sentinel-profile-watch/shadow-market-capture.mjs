@@ -4,7 +4,19 @@ const symbolPattern = /^[A-Z0-9]{1,20}USDT$/;
 const level = item => Array.isArray(item) && item.length >= 2 &&
   item.slice(0, 2).every(value => typeof value === 'string' && /^\d{1,28}(\.\d{1,24})?$/.test(value));
 
-function project(kind, body) {
+function project(kind, body, closeAt) {
+  if (kind === 'm30History') {
+    if (!Array.isArray(body) || body.length !== 12) return null;
+    const rows = [];
+    for (const [i, row] of body.entries()) {
+      const open = closeAt - (12-i)*M30;
+      if (!Array.isArray(row) || row[0] !== open || row[6] !== open+M30-1 ||
+          ![1,2,3,4,5,7].every(index => typeof row[index] === 'string' &&
+            /^\d{1,28}(\.\d{1,24})?$/.test(row[index]))) return null;
+      rows.push(row.slice(0,8));
+    }
+    return rows;
+  }
   if (kind === 'exchangeInfo') {
     if (!Array.isArray(body?.symbols) || body.symbols.length > 1200) return null;
     const fields = ['symbol', 'baseAsset', 'quoteAsset', 'status', 'contractType'];
@@ -40,20 +52,23 @@ export function createShadowMarketCapture(clock = Date.now) {
       return {async get(path, query = {}, timeout, signal) {
         const response = await transport.get(path, query, timeout, signal);
         const keys = Object.keys(query);
+        const validSymbol = typeof query.symbol === 'string' && symbolPattern.test(query.symbol);
         const kind = path === '/fapi/v1/exchangeInfo' && keys.length === 0 ? 'exchangeInfo'
           : path === '/fapi/v1/depth' && keys.length === 2 && Object.hasOwn(query, 'limit') &&
             Object.hasOwn(query, 'symbol') && query.limit === 20 &&
-            typeof query.symbol === 'string' && symbolPattern.test(query.symbol) ? 'depth' : null;
+            validSymbol ? 'depth'
+          : path === '/fapi/v1/klines' && keys.length === 4 && validSymbol &&
+            query.interval === '30m' && query.limit === 12 && query.endTime === closeAt-1 ? 'm30History' : null;
         if (!kind || response.status !== 200) return response;
-        const symbol = kind === 'depth' ? query.symbol : null;
-        const key = symbol ?? kind;
+        const symbol = kind === 'exchangeInfo' ? null : query.symbol;
+        const key = `${kind}:${symbol ?? ''}`;
         return {...response, async json() {
           const body = await response.json();
           if (current === round && !signal?.aborted && !published.has(key)) {
             const receivedAt = clock();
-            const value = project(kind, body);
+            const value = project(kind, body, closeAt);
             if (value && closeAt <= receivedAt && receivedAt < closeAt + M30 &&
-                published.size < 1201) {
+                published.size < 2401) {
               published.set(key, {value, receivedAt, signal});
             }
           }
@@ -66,10 +81,10 @@ export function createShadowMarketCapture(clock = Date.now) {
       if (!Number.isSafeInteger(close) || close % M30 || new Date(close).toISOString() !== closeAt ||
           current?.closeAt !== close || at < close || at >= close + M30 ||
           !(kind === 'exchangeInfo' && symbol === null ||
-            kind === 'depth' && typeof symbol === 'string' && symbolPattern.test(symbol))) {
+            ['depth','m30History'].includes(kind) && typeof symbol === 'string' && symbolPattern.test(symbol))) {
         throw Error('SHADOW_MARKET_UNAVAILABLE');
       }
-      const item = published.get(symbol ?? kind);
+      const item = published.get(`${kind}:${symbol ?? ''}`);
       if (!item || item.signal?.aborted || item.receivedAt > at) throw Error('SHADOW_MARKET_UNAVAILABLE');
       return {kind, symbol, closeAt, receivedAt:new Date(item.receivedAt).toISOString(),
         data:structuredClone(item.value)};

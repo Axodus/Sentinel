@@ -6,16 +6,16 @@ import {createBoundedPublicRound} from '../runtime/r1/trading-core/services/trad
 import {ProfileWatchStore,createProfileWatch} from '../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/profile-watch.mjs';
 import {m30KlineSource} from './m30-kline-source.mjs';
 import {M30} from './bars.mjs';
-export function createM30ShadowProducer({directory,transport,admit,clock=Date.now,pace,sourceLabel='SYNTHETIC_PUBLIC_REST'}){
+export function createM30ShadowProducer({directory,transport,admit,clock=Date.now,pace,requireWebSocketFinal=false,sourceLabel='SYNTHETIC_PUBLIC_REST'}){
  if(!directory?.startsWith('/')||!transport?.get||typeof admit!=='function'||typeof pace!=='function')throw Error('SHADOW_PRODUCER_CONFIG_INVALID');
- const source=m30KlineSource({transport,clock}),store=new ProfileWatchStore(directory);
+ const source=m30KlineSource({transport,clock,requireWebSocketFinal}),store=new ProfileWatchStore(directory);
  const fixture={schemaVersion:1,profileId:'M30',cycles:[],identity:'shadow-isolated-v1'};
  let active=false,sequence=0;
  const watch=createProfileWatch({store,fixture,clock,collectCycle:async({evaluatedAt})=>{
    const adapter=createBoundedPublicRound({wide:true,transport:source,now:clock,consumeAuthorization:admit,sourceLabel,pace});
    return adapter.run({authorizationId:`shadow-${++sequence}`,evaluatedAt});
  }});
- return {receive:raw=>source.receive(raw),async run(close){
+ return {seed:envelope=>source.seed(envelope),receive:raw=>source.receive(raw),async run(close){
    if(active)throw Error('SHADOW_CYCLE_BUSY');
    if(!Number.isSafeInteger(close)||close%M30||close>clock())throw Error('SHADOW_CUTOFF_INVALID');
    active=true;try{
