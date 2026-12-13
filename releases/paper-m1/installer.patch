@@ -1,0 +1,102 @@
+--- a
++++ b
+@@ -2 +2 @@
+-"""Validate and install Compass M5 HOT over the pinned Sentinel Continuous R1."""
++"""Install the dormant PAPER_M1 gateway over Compass v0.3. Arm separately."""
+@@ -20,7 +20,7 @@
+-BASE = "c886743800a776e05e3c5b8eadd38c4a17ee78d6260ab09a76e576d18676ed2b"
+-BASE_MANIFEST = "09490d38a3038b32888dd2c198681187c127ad28c4ecf55d74dc62a3a8641373"
+-PACKAGE = "0dce6abdbb5021da682ae38d8213f86d5f5fd31d053638a8af2f05a18e98e40d"
+-MANIFEST = "3472fd90ab61fabe9888051a3a28dd626125bfcc724d9905843a3e13490d2c8a"
+-REJECTED_PACKAGE = "3e975604978810f55473b0e97df81562e90342202425e42b97bf58a1a0d00400"
+-OLD = "/opt/axodus/sentinel-profile-watch-dev-v1-compass-meter-r2-ui-v2-watchdog-continuous-r1"
+-NEW = OLD + "-compass-hot-v03"
++BASE = "0dce6abdbb5021da682ae38d8213f86d5f5fd31d053638a8af2f05a18e98e40d"
++BASE_MANIFEST = "3472fd90ab61fabe9888051a3a28dd626125bfcc724d9905843a3e13490d2c8a"
++PACKAGE = "@PACKAGE@"
++MANIFEST = "@MANIFEST@"
++OLD = "/opt/axodus/sentinel-profile-watch-dev-v1-compass-meter-r2-ui-v2-watchdog-continuous-r1-compass-hot-v03"
++NEW = OLD + "-paper-m1-v1"
++PAPER = "/etc/axodus/sentinel/paper-m1-v1.json"
+@@ -41 +41 @@
+-PREDECESSOR_MODEL = "COMPASS_M5_TREND_V0_2"
++PREDECESSOR_MODEL = MODEL
+@@ -45 +45 @@
+-ARCHIVE = Path(__file__).resolve().with_name("SENTINEL-COMPASS-M5-HOT-R1-SUCCESSOR.tar.gz")
++ARCHIVE = Path(__file__).resolve().with_name("SENTINEL-PAPER-M1-V1.tar.gz")
+@@ -105,2 +104,0 @@
+-    if digest == REJECTED_PACKAGE:
+-        raise RuntimeError("OLD_HOT_RELEASE_REFUSED")
+@@ -112 +110 @@
+-    verify_payload(manifest_entries(manifest, 37), files)
++    verify_payload(manifest_entries(manifest, 38), files)
+@@ -127,2 +125,3 @@
+-    if (files.keys() != original.keys() | {OBSERVER}
+-            or {name for name, data in original.items() if files[name] != data} != COMPASS_DELTA | {CONTROLLER}
++    if (files.keys() != original.keys() | {PROFILE + "/paper-m1.mjs"}
++            or {name for name, data in original.items() if files[name] != data} != {
++                SERVER, CONTROLLER, COMPASS + "/shared-public-meter.mjs"}
+@@ -158 +157 @@
+-    entries = manifest_entries(data, 36 if package == BASE else 37)
++    entries = manifest_entries(data, 37 if package == BASE else 38)
+@@ -454,0 +454,2 @@
++    if os.path.lexists(p(root, PAPER)):
++        raise RuntimeError("PAPER_AUTHORITY_CONFLICT")
+@@ -500 +501 @@
+-                "model": MODEL, "watchdogPreserved": True, "trialStarted": False}
++                "model": MODEL, "watchdogPreserved": True, "paperEnabled": False}
+@@ -537,0 +539,48 @@
++def paper_scope(policy, issued):
++    return {"schemaVersion": 1, "consumer": "PAPER_M1", "enabled": True,
++            "issuer": "AXODUS_SYSTEM_INSTALLER", "serviceId": "sentinel-profile-watch-dev-v1",
++            "sentinelPolicyId": policy["policyId"], "packageSha256": PACKAGE, "host": "fapi.binance.com",
++            "method": "GET", "path": "/fapi/v1/klines", "interval": "1m", "maxBars": 50,
++            "maxWeightPerMinute": 10, "continuationMs": 1800000,
++            "notBefore": issued, "expiresAt": issued + 21600000}
++
++
++def permission(action, *, root="/", runner=None, probe=None, clock=time.time, uid=0, gid=0):
++    root = Path(root)
++    if root == Path("/"):
++        if os.geteuid() != 0 or runner or probe or clock is not time.time:
++            raise RuntimeError("ADMIN_REQUIRED")
++        uid, gid, group = 0, 0, pwd.getpwnam("ax-sentinel").pw_gid
++        runner, probe = systemctl, ready
++    else:
++        group = gid
++    paper, stage = p(root, PAPER), p(root, NEW)
++    for parent in {d for item in (paper, stage) for d in item.parents if d.is_relative_to(root)}:
++        trusted_directory(parent, uid)
++    if action == "revoke":
++        raw = read_regular(paper, 0o440, uid, group)
++        scope = json.loads(raw)
++        if raw != json_bytes(paper_scope({"policyId": scope.get("sentinelPolicyId")}, scope["notBefore"])):
++            raise RuntimeError("UNRECOGNIZED_AUTHORITY")
++        destination = paper.with_suffix(".revoked")
++        if os.path.lexists(destination):
++            raise RuntimeError("REVOKED_FILE_CONFLICT")
++        os.rename(paper, destination)
++        sync_dir(paper.parent)
++        return {"status": "PAPER_REVOKED"}
++    if action != "arm" or os.path.lexists(paper) or os.path.lexists(paper.with_suffix(".revoked")):
++        raise RuntimeError("PAPER_AUTHORITY_CONFLICT")
++    verify_stage(stage, uid, gid, PACKAGE, MANIFEST)
++    policy, scope = [read_regular(p(root, name), 0o440, uid, group) for name in (POLICY, SCOPE)]
++    verify_sealed_authority(stage, policy, scope)
++    policy = json.loads(policy)
++    if read_unit(runner, NEW, policy)["ActiveState"] != "active":
++        raise RuntimeError("PAPER_SERVICE_INACTIVE")
++    probe(MODEL)
++    guard_locks(root)
++    value = paper_scope(policy, int(clock() * 1000))
++    write_new(paper, json_bytes(value), 0o440, uid, group)
++    sync_dir(paper.parent)
++    return {"status": "PAPER_ARMED", "expiresAt": value["expiresAt"]}
++
++
+@@ -542,0 +592,2 @@
++    mode.add_argument("--arm-6h", action="store_true")
++    mode.add_argument("--revoke", action="store_true")
+@@ -548,0 +600,2 @@
++        elif args.arm_6h or args.revoke:
++            result = permission("revoke" if args.revoke else "arm")

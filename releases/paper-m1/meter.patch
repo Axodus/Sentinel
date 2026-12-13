@@ -1,0 +1,46 @@
+--- a
++++ b
+@@ -10,0 +11,17 @@
++// Keep a conservative V1 fallback bucket for old binaries on rollback.
++// The consumer is authoritative here. An older reader charges both low-priority
++// consumers to Compass, never to Sentinel, and still counts all aggregate weight.
++const PAPER = 'PAPER_M1';
++export const PAPER_WEIGHT = 10;
++function consumer(event) { return event.consumer ?? event.scope; }
++function usage(state, now, budget) {
++  const sum = filter => state.attempts.reduce((n, a) => n + (filter(a) ? a.weight : 0), 0);
++  const used = sum(a => consumer(a) === PAPER);
++  const local = sum(() => true);
++  const observed = now - state.observedAt < budget.windowMs ? state.observedWeight : 0;
++  const ceiling = budget.aggregateWeight - budget.sentinelReserve - budget.compassWeight;
++  const headroom = ceiling - Math.max(local, observed + sum(a => a.at >= state.observedAt));
++  return { used, limit: PAPER_WEIGHT, local, observed, circuitUntil: state.circuitUntil,
++    remaining: now < state.circuitUntil ? 0 : Math.max(0, Math.min(PAPER_WEIGHT - used, headroom)) };
++}
++
+@@ -73 +90 @@
+-    const active = state.attempts.map(({ at, weight, scope }) => ({ v: 1, at, kind: 'reserve', weight, scope }));
++    const active = state.attempts;
+@@ -128,0 +146,3 @@
++          if (Object.hasOwn(event, 'consumer') && (event.consumer !== PAPER || event.scope !== 'COMPASS'
++            || event.weight !== 1 || !/^[A-Z0-9]{2,20}USDT$/.test(event.symbol)
++            || event.close !== Math.floor(event.at / 60_000) * 60_000)) throw new Error('SHARED_METER_INVALID');
+@@ -158 +178,14 @@
+-    reserve(scope, weight = 1) {
++    async paperBudget() {
++      let result;
++      await locked((state, now) => { result = usage(state, now, budget); });
++      return result;
++    },
++    reserve(scope, weight = 1, key = null) {
++      if (scope === PAPER) return locked((state, now) => {
++        if (weight !== 1 || typeof key?.symbol !== 'string' || !/^[A-Z0-9]{2,20}USDT$/.test(key.symbol)
++          || key.close !== Math.floor(now / 60_000) * 60_000) throw new Error('SHARED_METER_REQUEST_INVALID');
++        if (state.attempts.some(a => consumer(a) === PAPER && a.symbol === key.symbol && a.close === key.close))
++          throw new Error('PAPER_ALREADY_RESERVED');
++        if (!usage(state, now, budget).remaining) throw new Error('SHARED_METER_BUDGET_EXHAUSTED');
++        return { kind: 'reserve', weight, scope: 'COMPASS', consumer: PAPER, symbol: key.symbol, close: key.close };
++      });
+@@ -164 +197 @@
+-        const compass = state.attempts.filter(x => x.scope === 'COMPASS').reduce((sum, x) => sum + x.weight, 0);
++        const compass = state.attempts.filter(x => consumer(x) === 'COMPASS').reduce((sum, x) => sum + x.weight, 0);
