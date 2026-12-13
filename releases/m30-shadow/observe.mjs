@@ -1,5 +1,5 @@
 // A finite, non-privileged unit. systemd limits peers and pins the name in a private mount.
-import { createInterface } from 'node:readline';
+import { supervisorControl } from './supervisor-control.mjs';
 import { lookup } from 'node:dns/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -19,15 +19,9 @@ export function verifyRoute(fields,ips,resolved){
     same(fields.IPAddressAllow.split(' '),['127.0.0.1/32',...ips.map(x=>x+'/32')]) &&
     ips.length>0 && ips.length<=16 && resolved.length>0 && resolved.every(ip=>ips.includes(ip)));
 }
-const control=createInterface({input:process.stdin});
-async function route(ips){
+async function route(ips, control){
   check(process.getuid()!==0 && process.env.NODE_TLS_REJECT_UNAUTHORIZED!=='0');
-  console.log(JSON.stringify({event:'ROUTE_CHECK',pid:process.pid}));
-  const answer=await new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>reject(Error('SUPERVISOR_TIMEOUT')),5000);
-    control.once('line',line=>{clearTimeout(timer);resolve(line);});
-  });
-  check(answer==='PROPERTIES_VERIFIED');
+  await control.route();
   const resolved=await lookup(host,{family:4,all:true});
   check(ips.length>0 && ips.length<=16 && resolved.length>0 && resolved.every(r=>ips.includes(r.address)));
 }
@@ -83,18 +77,19 @@ export async function observe({read,clock,wait,openSocket,evaluate,report,checkR
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   let pool;
+  const control=supervisorControl(process.stdin,process.stdout);
   try {
     const ips=process.argv.slice(2);
     const checkOnly=ips.at(-1)==='--check';
     if(checkOnly)ips.pop();
-    await route(ips);
+    await route(ips,control);
     if(checkOnly){
       console.log('TRANSIENT_ROUTE_PRECHECK_PASS');
       process.exit(0);
     }
     pool=evaluator(1);
     const result=await observe({read:local,clock:Date.now,wait:sleep,openSocket:url=>new WebSocket(url),
-      evaluate:pool.evaluate,report:v=>console.log(JSON.stringify(v)),checkRoute:()=>route(ips)});
+      evaluate:pool.evaluate,report:v=>console.log(JSON.stringify(v)),checkRoute:()=>route(ips,control)});
     console.log(JSON.stringify({event:'SHADOW_FINISHED',result,at:iso(Date.now())}));
     if(result!=='CURRENT')process.exitCode=2;
   }catch{

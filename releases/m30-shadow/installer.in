@@ -650,11 +650,14 @@ def transient_args(hosts, ips):
             "/usr/bin/node",NEW+"/"+PROFILE+"/shadow/observe.mjs",*ips]
 
 
-def supervise(child, ips, timeout=2520, effective=None, process_start=None, preflight=False):
+def supervise(child, ips, timeout=2520, effective=None, process_start=None, preflight=False, meter_exchange=None):
     effective = effective or (lambda: unit_properties_trial())
     process_start = process_start or (lambda pid: Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()[19])
     deadline=time.monotonic()+timeout
     completed=False
+    identity=None
+    last_meter_id=0
+    route_releases=0
     lines=queue.Queue()
     def read_lines():
         try:
@@ -669,10 +672,17 @@ def supervise(child, ips, timeout=2520, effective=None, process_start=None, pref
         if line is None: break
         try: value=json.loads(line)
         except ValueError: value={}
-        if value.get("event")=="ROUTE_CHECK":
+        if not isinstance(value, dict):
+            raise RuntimeError("TRIAL_PROTOCOL_INVALID")
+        event=value.get("event")
+        if event in {"ROUTE_CHECK", "SHADOW_METER"}:
+            if event=="SHADOW_METER" and identity is None:
+                raise RuntimeError("TRIAL_METER_UNAVAILABLE")
             pid=value.get("pid")
             if type(pid) is not int or pid<=0: raise RuntimeError("TRIAL_IDENTITY_INVALID")
             start=process_start(pid)
+            if identity is not None and identity!=(pid,start):
+                raise RuntimeError("TRIAL_PROCESS_CHANGED")
             for _ in range(2):
                 f=effective()
                 expected={"MainPID":str(pid),"ActiveState":"active","NoNewPrivileges":"yes","DynamicUser":"yes","ProtectSystem":"strict","Restart":"no"}
@@ -681,7 +691,33 @@ def supervise(child, ips, timeout=2520, effective=None, process_start=None, pref
                 if f.get("IPAddressDeny")!="any" and sorted(f.get("IPAddressDeny","").split())!=["0.0.0.0/0","::/0"]: raise RuntimeError("TRIAL_DENY_INVALID")
                 if sorted(f.get("IPAddressAllow","").split())!=sorted(["127.0.0.1/32"]+[x+"/32" for x in ips]): raise RuntimeError("TRIAL_ALLOW_INVALID")
             if process_start(pid)!=start: raise RuntimeError("TRIAL_PROCESS_CHANGED")
-            child.stdin.write("PROPERTIES_VERIFIED\n");child.stdin.flush()
+            identity=(pid,start)
+            if event=="SHADOW_METER":
+                request=value.get("request")
+                if (preflight or meter_exchange is None or route_releases<2 or
+                    set(value)!={"event","pid","request"} or not isinstance(request,dict)):
+                    raise RuntimeError("TRIAL_METER_UNAVAILABLE")
+                request_id=request.get("id")
+                if type(request_id) is not int or request_id!=last_meter_id+1 or len(line)>8192:
+                    raise RuntimeError("TRIAL_METER_PROTOCOL_INVALID")
+                last_meter_id=request_id
+                reply=meter_exchange(request,deadline)
+                if (process_start(pid)!=start or effective().get("MainPID")!=str(pid)):
+                    raise RuntimeError("TRIAL_PROCESS_CHANGED")
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("TRIAL_SUPERVISOR_TIMEOUT")
+                if not isinstance(reply,dict) or reply.get("id")!=request_id or type(reply.get("ok")) is not bool:
+                    raise RuntimeError("TRIAL_METER_PROTOCOL_INVALID")
+                if not reply["ok"]:
+                    raise RuntimeError("TRIAL_METER_DENIED")
+                encoded=json.dumps({"event":"SHADOW_METER_REPLY","reply":reply},separators=(",",":"))
+                if len(encoded.encode())>1_000_000:
+                    raise RuntimeError("TRIAL_METER_PROTOCOL_INVALID")
+                child.stdin.write(encoded+"\n")
+            else:
+                route_releases+=1
+                child.stdin.write("PROPERTIES_VERIFIED\n")
+            child.stdin.flush()
         else:
             if preflight and line.strip()=="TRANSIENT_ROUTE_PRECHECK_PASS": completed=True
             if not preflight and value.get("event")=="SHADOW_FINISHED" and value.get("result")=="CURRENT": completed=True
@@ -693,7 +729,7 @@ def unit_properties_trial():
     r=systemctl("show",TRIAL,*("--property="+k for k in keys))
     return dict(line.split("=",1) for line in r.stdout.splitlines() if "=" in line)
 
-def measurement(ips, preflight=False):
+def measurement(ips, preflight=False, *, meter_exchange=None):
     with tempfile.TemporaryDirectory(dir="/run", prefix="compass-shadow-") as directory:
         file=Path(directory)/"hosts"
         write_new(file,("127.0.0.1 localhost\n"+"".join(ip+" fstream.binance.com\n" for ip in ips)).encode(),0o444,0,0)
@@ -702,14 +738,18 @@ def measurement(ips, preflight=False):
         child=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
         completed=False
         try:
-            supervise(child,ips,15 if preflight else 2520,preflight=preflight)
+            supervise(child,ips,15 if preflight else 2520,preflight=preflight,meter_exchange=meter_exchange)
             completed=True
         finally:
             try:
                 if not completed: systemctl("stop",TRIAL)
             finally:
-                if child.poll() is None: child.kill()
-                child.wait(timeout=5)
+                try:
+                    if child.poll() is None: child.kill()
+                    child.wait(timeout=5)
+                finally:
+                    child.stdin.close()
+                    child.stdout.close()
 
 def check_trial_idle():
     for attempt in range(10):

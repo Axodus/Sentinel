@@ -64,7 +64,7 @@ import { commitCapture } from './shadow/feed.mjs';
         source=source.replace('../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/','../')
         source=source.replace('../releases/compass-hot-v03/overlay/','../../../compass/')
         files[PREFIX+'shadow/'+name]=source.encode()
-    for name in ['feed.mjs','compare.mjs','observe.mjs']:
+    for name in ['feed.mjs','compare.mjs','observe.mjs','supervisor-control.mjs']:
         files[PREFIX+'shadow/'+name]=(HERE/name).read_bytes()
     manifest=(json.dumps({'schemaVersion':1,'files':[
         dict(path=k,sha256=sha(v),size=len(v),mode=292) for k,v in sorted(files.items())]},
