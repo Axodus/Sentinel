@@ -1,0 +1,47 @@
+@font-face {
+  font-family: Inter;
+  src: url('/assets/inter-roman-latin.woff2') format('woff2');
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  font-family: Inter, system-ui, sans-serif;
+  color: #e9f1f5;
+  background: #101418;
+  --graphite: #181e24;
+  --line: #313b44;
+  --cyan: #5cc6d0;
+  --muted: #b6c5cf;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { padding: 1rem clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--line); }
+header span { color: var(--cyan); }
+main { margin: auto; max-width: 74rem; padding: 1rem clamp(.75rem, 3vw, 2rem) 3rem; }
+.hero {
+  min-height: 12rem;
+  padding: clamp(1.5rem, 4vw, 3rem);
+  display: grid;
+  align-content: center;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: linear-gradient(90deg, #101418 0%, #101418d8 42%, #10141844 100%),
+    url('/assets/sentinel-optical-unit.webp') center 49% / cover no-repeat, var(--graphite);
+}
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.6rem, 5vw, 3rem); }
+h2 { font-size: 1.15rem; }
+.hero p, #empty { margin-top: .65rem; color: var(--muted); }
+.panel { border: 1px solid var(--line); background: var(--graphite); margin-top: 1rem; border-radius: .75rem; padding: 1rem; }
+.panel-head { display: flex; gap: .6rem 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.status { padding: .3rem .55rem; border-radius: .3rem; color: #ffdc9d; border: 1px solid currentColor; }
+.status[data-status='CURRENT'] { color: #a5ebd1; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .8rem; }
+.facts div { border-block-start: 1px solid var(--line); padding-block-start: .65rem; }
+dt { color: var(--muted); font-size: .85rem; }
+dd { margin: .3rem 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; }
+th, td { border-bottom: 1px solid var(--line); padding: .6rem .25rem; text-align: left; }
+th { color: var(--muted); }
+td[data-state='ELIGIBLE'] { color: #a5ebd1; }
+td[data-state='WATCH'] { color: #ffdc9d; }

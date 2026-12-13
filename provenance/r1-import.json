@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "source": "Sentinel Watchdog Continuous R1",
+  "packageSha256": "c886743800a776e05e3c5b8eadd38c4a17ee78d6260ab09a76e576d18676ed2b",
+  "manifestSha256": "09490d38a3038b32888dd2c198681187c127ad28c4ecf55d74dc62a3a8641373",
+  "files": [
+    {
+      "path": "runtime/r1/dist-test/package.json",
+      "r1SourceSha256": "1239d4d885dcad42201a27ed9324f8f0f760b78700d8db9ced39a511cffe7eae",
+      "sha256": "1239d4d885dcad42201a27ed9324f8f0f760b78700d8db9ced39a511cffe7eae"
+    },
+    {
+      "path": "runtime/r1/dist-test/trading-core/services/trading-core/src/market-data/binance/AssetSelectionM30.js",
+      "r1SourceSha256": "5ed7db40641f0513326e97417965e34168a07c13968b5947761107e5ab35812a",
+      "sha256": "5ed7db40641f0513326e97417965e34168a07c13968b5947761107e5ab35812a"
+    },
+    {
+      "path": "runtime/r1/dist-test/trading-core/services/trading-core/src/market-data/binance/BinanceUniverseScanner.js",
+      "r1SourceSha256": "1c11a4778ef4ef6dd3b802cc1b689067bc24a3960cd40a68c187658702af28c2",
+      "sha256": "1c11a4778ef4ef6dd3b802cc1b689067bc24a3960cd40a68c187658702af28c2"
+    },
+    {
+      "path": "runtime/r1/dist-test/trading-core/services/trading-core/src/market-data/binance/BinanceUsdMFuturesPublicClient.js",
+      "r1SourceSha256": "373322cee40b7b13ce99d014b164df83575120da6cc23939fe1ac2b0ba22cb2e",
+      "sha256": "373322cee40b7b13ce99d014b164df83575120da6cc23939fe1ac2b0ba22cb2e"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/compass/bridge.mjs",
+      "r1SourceSha256": "127230ab08ffcca58b43a8c3e1407d7ed5eed175bbfbbc7044de09bf863a20b4",
+      "sha256": "127230ab08ffcca58b43a8c3e1407d7ed5eed175bbfbbc7044de09bf863a20b4"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/compass/compass.py",
+      "r1SourceSha256": "fe9c3181ad71f5f746d19ee8cf585d74d4f3af9cb0b81eeb8b8c5d07282782e3",
+      "sha256": "fe9c3181ad71f5f746d19ee8cf585d74d4f3af9cb0b81eeb8b8c5d07282782e3"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/compass/evidence-provider.mjs",
+      "r1SourceSha256": "bc6fe009423a5debf19ef14d9530fae2ea1c78391670fecdd87d550e636f165c",
+      "sha256": "bc6fe009423a5debf19ef14d9530fae2ea1c78391670fecdd87d550e636f165c"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/compass/installed-worker.mjs",
+      "r1SourceSha256": "6ddcd66fbca4b6cb5bd341a03808e063265c1e7329e2d20c18ecb6b44abb14db",
+      "sha256": "6ddcd66fbca4b6cb5bd341a03808e063265c1e7329e2d20c18ecb6b44abb14db"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/compass/scope.mjs",
+      "r1SourceSha256": "f6240e7e219aaea84996851d2f366ff8d02972b88b41666820ecff17b1591008",
+      "sha256": "f6240e7e219aaea84996851d2f366ff8d02972b88b41666820ecff17b1591008"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/compass/shared-public-meter.mjs",
+      "r1SourceSha256": "32eb9a1d68dabfa112c1e9824e846c2a98cd3eeedf4a351d7753906b7daa40fc",
+      "sha256": "32eb9a1d68dabfa112c1e9824e846c2a98cd3eeedf4a351d7753906b7daa40fc"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-five-pair-budget/five-pair-budget.mjs",
+      "r1SourceSha256": "c23d144f546eed76e0012996c9b881e20a8280e6c663cc4476dc23fa6572c396",
+      "sha256": "c23d144f546eed76e0012996c9b881e20a8280e6c663cc4476dc23fa6572c396"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/assets/Inter-OFL.txt",
+      "r1SourceSha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+      "sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/assets/favicon.png",
+      "r1SourceSha256": "7409b042afc7e47ef71a30c178e39ff4d0cc30e9297548ee64b62cf0983d601d",
+      "sha256": "7409b042afc7e47ef71a30c178e39ff4d0cc30e9297548ee64b62cf0983d601d"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/assets/inter-roman-latin.woff2",
+      "r1SourceSha256": "f7ab715caa2c78facb4334b211c81ee66f037cf9c99ca3f24acd543e84a93278",
+      "sha256": "f7ab715caa2c78facb4334b211c81ee66f037cf9c99ca3f24acd543e84a93278"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/assets/sentinel-optical-unit.webp",
+      "r1SourceSha256": "deb213a474c101b2e209460134d93e080608a6d9dce842e1db44ac15ec583939",
+      "sha256": "deb213a474c101b2e209460134d93e080608a6d9dce842e1db44ac15ec583939"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/dev-service-successor-v1.mjs",
+      "r1SourceSha256": "864852e29a73ff0019007e4871411353ba515c37af809a3a668c0b0afa687d63",
+      "sha256": "864852e29a73ff0019007e4871411353ba515c37af809a3a668c0b0afa687d63"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/dev-session-r1-ui-successor.mjs",
+      "r1SourceSha256": "c4ae8744d353718a89fa51d64c86f71284bfcb3b481d38eade1cf425cc4956ed",
+      "sha256": "5829f3ea6a661e02d063c8692258ec3b79e6ead0558dbcdd43aa602b852b7943"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/index.html",
+      "r1SourceSha256": "878f362fd5c57f20fe107dab07405d2dee844ff1e5ab60c282d2310033d6d430",
+      "sha256": "878f362fd5c57f20fe107dab07405d2dee844ff1e5ab60c282d2310033d6d430"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/m30-close-watchdog.mjs",
+      "r1SourceSha256": "ea678c95a958be02ffa95e56ba9bf7388f71d9f21fdb36125a7f9fcfb27d1a94",
+      "sha256": "ea678c95a958be02ffa95e56ba9bf7388f71d9f21fdb36125a7f9fcfb27d1a94"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/m30-closed-candle-collector.mjs",
+      "r1SourceSha256": "3c6460af816054598a1d0100cf7b4675e54cee0fcce23829ea1bfe32cf861f54",
+      "sha256": "3c6460af816054598a1d0100cf7b4675e54cee0fcce23829ea1bfe32cf861f54"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/m30-volume-selection.mjs",
+      "r1SourceSha256": "4461eea392d6d31fc5f27d8210d21fe6d0c6ca08be279fe8152be240e18170b1",
+      "sha256": "4461eea392d6d31fc5f27d8210d21fe6d0c6ca08be279fe8152be240e18170b1"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/m30-wide-round.mjs",
+      "r1SourceSha256": "68bcf17e840ddfabe2cea5367262fdd313428ea3c1f9514a15e2e64bb125215f",
+      "sha256": "68bcf17e840ddfabe2cea5367262fdd313428ea3c1f9514a15e2e64bb125215f"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/manual-binding-r1m.mjs",
+      "r1SourceSha256": "122fc4847e20133ed25a92b85805652f39780b64bd778550a90c40969f6fc86d",
+      "sha256": "122fc4847e20133ed25a92b85805652f39780b64bd778550a90c40969f6fc86d"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/manual-protected-r1m3.mjs",
+      "r1SourceSha256": "2d0cbb73786e1550774e8b875e544f25788bb65d9d7de54038502441dc0ccd0a",
+      "sha256": "2d0cbb73786e1550774e8b875e544f25788bb65d9d7de54038502441dc0ccd0a"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/manual-public-r1m3.mjs",
+      "r1SourceSha256": "5e4ad16fa0d9881dddd592a466ae4bc813cc6cb7d9d5dfd63ec3ffb575e20a54",
+      "sha256": "0f779101974f1e30b90e3b3b5636b3f1ee3931aacb33438bb7100827c95b805b"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/profile-watch.mjs",
+      "r1SourceSha256": "a7daff894acd9dc91d452fc5a57bd205adb4e36fb1777593a860712f9f41f87d",
+      "sha256": "a7daff894acd9dc91d452fc5a57bd205adb4e36fb1777593a860712f9f41f87d"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/receipt-read-model.mjs",
+      "r1SourceSha256": "1933401bd0a299411279303af4545f0ab814bf7a8ccc1340d8cd52a92c0e9f6f",
+      "sha256": "1933401bd0a299411279303af4545f0ab814bf7a8ccc1340d8cd52a92c0e9f6f"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/sentinel-inconclusive-publication.mjs",
+      "r1SourceSha256": "0d4000efe82fb7b270515ae95619f842588060453d95b935db4db52c3a228a43",
+      "sha256": "0d4000efe82fb7b270515ae95619f842588060453d95b935db4db52c3a228a43"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/server.mjs",
+      "r1SourceSha256": "db6a1dc1f7f95f15532a1d81e844d3994c2d2eb89c7c6dc40bbf6a3fe4e50895",
+      "sha256": "d3ac6d8cdb9e36d2887abdda5ce71e1a1a300fdd3fc820f1b555ee1bcf7f63fe"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/scripts/asset-selection-administrative-grant.mjs",
+      "r1SourceSha256": "6a69b5fdef4b5c885b88e77936e2e8e32f9ad380644b0727460e2cf6a61117df",
+      "sha256": "6a69b5fdef4b5c885b88e77936e2e8e32f9ad380644b0727460e2cf6a61117df"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/scripts/asset-selection-authorization-ledger.mjs",
+      "r1SourceSha256": "a41eaed7999314fe6599c0c7badcbf1a381b9d7f1165fc9dafe2097e7f5cd88b",
+      "sha256": "a41eaed7999314fe6599c0c7badcbf1a381b9d7f1165fc9dafe2097e7f5cd88b"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/scripts/asset-selection-offline.mjs",
+      "r1SourceSha256": "204a005c1bb2251eef10b89cb5d6afe5bfbe70410747d4b47c249bf8989f3c11",
+      "sha256": "204a005c1bb2251eef10b89cb5d6afe5bfbe70410747d4b47c249bf8989f3c11"
+    },
+    {
+      "path": "runtime/r1/trading-core/services/trading-core/scripts/asset-selection-public-adapter-r1m3.mjs",
+      "r1SourceSha256": "36c7f5b3bf5be249f5692ea974f9990ce0efd29d511368e3195f9cc85eaf8073",
+      "sha256": "36c7f5b3bf5be249f5692ea974f9990ce0efd29d511368e3195f9cc85eaf8073"
+    }
+  ]
+}
