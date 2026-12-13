@@ -14,8 +14,21 @@ also needs exchange metadata and depth. At weight two per depth read,
 517 instruments need 1,034 weight for depth alone. The existing Compass
 budget is ten per minute. A complete parallel run with that budget needs
 a protected handoff of those inputs from the Sentinel collector at the same
-cutoff. The existing read path carries ticker evidence and the comparison
-seed. It has no complete exchange metadata and depth handoff for that cutoff.
+cutoff. The checkout captures exchange metadata and per-symbol depth when the
+Sentinel collector decodes their responses. The scoped loopback endpoint
+serves them by cutoff while the round is still running. Absent fields,
+missing symbols, old cutoffs and revoked authority fail closed. This path
+does not change the collector response or bill another REST request.
+
+Run `node --test test/shadow-market-service.test.mjs test/ticker-service-entry.test.mjs`
+from the repository root. With a synthetic clock, metadata arrived 60 ms
+after the close and the depth inputs arrived at 100 and 110 ms. These values
+come from the fixture clock. A real shadow classification still depends on
+the latest required depth response, which the Sentinel baseline requests after
+its candle screen. The existing transient observation still subscribes to M5
+for the comparison cohort. It needs a contiguous independently received M30
+window for the wide universe before it can use the producer and publish a
+validated real observation.
 
 ## Historical release record
 

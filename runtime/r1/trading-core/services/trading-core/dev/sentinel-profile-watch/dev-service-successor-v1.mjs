@@ -1,3 +1,4 @@
+import { createShadowMarketCapture } from './shadow-market-capture.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { tickerBridge } from './ticker-bridge.mjs';
 import { captureTicker } from './ticker-capture.mjs';
@@ -302,7 +303,11 @@ export function createDevServiceController({ readPolicy = null,
   c06Directory = c06Directory ?? runtimePaths.c06;
   attemptsDirectory = attemptsDirectory ?? runtimePaths.attempts;
   const earlyTicker = tickerBridge({clock: now});
-  tickerCaptureFactory ??= (transport,closeAt,clock) => captureTicker(transport,earlyTicker,{closeAt,clock});
+  const shadowMarket = createShadowMarketCapture(now);
+  const capture = tickerCaptureFactory ?? ((transport,closeAt,clock) =>
+    captureTicker(transport,earlyTicker,{closeAt,clock}));
+  tickerCaptureFactory = (transport,closeAt,clock) =>
+    capture(shadowMarket.wrap(transport,closeAt),closeAt,clock);
   let running = false;
   let compassPause = null;
   let dnsCache = null;
@@ -330,15 +335,21 @@ export function createDevServiceController({ readPolicy = null,
     await verifyUnit(policy);
     return { policy, binding, manifestBytes };
   };
+  const authorizeShadow = async () => {
+    const {binding} = await admitted();
+    verifyShadowScope(await readShadowScope(), {packageSha256:binding.packageSha256,now:now()});
+  };
   return {
     isActive: () => running,
     sharedMeter,
     compassAuthority: admitted,
-    shadowTickerBroker: createTickerBroker({bridge:earlyTicker, authorize:async()=>{
-      if (typeof readShadowScope !== 'function') fail('SHADOW_SCOPE_CLOSED');
-      const {binding}=await admitted();
-      verifyShadowScope(await readShadowScope(),{packageSha256:binding.packageSha256,now:now()});
-    }}),
+    shadowTickerBroker: createTickerBroker({bridge:earlyTicker, authorize:authorizeShadow}),
+    async readShadowMarket(request) {
+      await authorizeShadow();
+      shadowMarket.read(request);
+      await authorizeShadow();
+      return shadowMarket.read(request);
+    },
     setCompassPause: callback => { compassPause = callback; },
     async preflight() {
       await admitted();
