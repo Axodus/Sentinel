@@ -160,31 +160,69 @@ classification, production delivery or REST parity follows from this sample.
 
 ## Evidence and limits
 
-Example local run with 42 warm instruments, milliseconds (p50 / p95 / max):
+### Real public M5 delivery only · 2026-12-13 UTC
 
-| Segment | p50 | p95 | max |
+The 12:00 UTC Sentinel snapshot had 18 eligible instruments. The unchanged
+Compass symbol contract accepted 17 (94.4%). One combined public socket
+delivered 17/17 final frames at each of 12:20, 12:25 and 12:30 UTC.
+All 51 reached the isolated browser. 4,846 open updates were ignored.
+There were zero invalid or duplicate finals and zero exchange REST requests
+from this experiment. The probe closed automatically. Only aggregate timings
+are recorded. The diagnostic was subsequently factored for injected transport
+tests without opening another public connection.
+
+| Delivery only, ms | p50 | p95 | max |
 | --- | ---: | ---: | ---: |
-| Synthetic close to receipt | 252 | 253 | 253 |
-| Receipt to API stream client | 171 | 297 | 305 |
-| Receipt to browser frame | 181 | 313 | 313 |
-| Close to API stream client | 423 | 550 | 558 |
-| Close to browser frame | 433 | 566 | 566 |
+| Close to local receipt | 1,509 | 3,178 | 3,186 |
+| Receipt to browser API event | 1 | 2 | 3 |
+| API event to UI frame | 1 | 14 | 15 |
+| Receipt to UI frame | 2 | 16 | 16 |
+| Close to UI frame | 1,511 | 3,192 | 3,192 |
 
-84 cold REST reads, zero reads on the warm M5 burst. 42/42 rows matched
-the reference including side, reasons and v0.2 baseline. Seven HOT, seven
-OBSERVING and 28 COLD. REST-only M5 evidence required 42 simulated reads
-and 120/190/240 seconds. At a subsequent M30 rollover with a new snapshot
-at +10 s, independent M30 repair required 42 reads and 130/200/250 seconds.
-A separate replay of that exact boundary uses the existing 42 Sentinel
-kline responses and compares decisions with the 42 incremental repairs. Timings vary by machine and load.
+The final sample coincided with a new M30 close. It does not prove
+eligibility for the incoming round. This test measured transport and rendering
+only. It supplied neither the current M30 series nor a historical bootstrap.
+The installed API lacks per-symbol M30 receipt times and bars. No live
+shadow decision or like-for-like live REST comparison was possible.
 
-The warm targets (p95 under 1 s after receipt and 5 s after close) are
-replay goals only. The installed service has no shadow integration.
-A future integrated comparison must verify service-level WebSocket egress,
-feed identity, clock skew, reconnects,
-service cgroup contention, shared quota pressure, browser load, and the
-time to fresh Sentinel eligibility at each M30 boundary. It must use one
-installed meter, never an extra REST allocation. No live SLA is inferred.
+Read-only checks of the existing service showed the outgoing snapshot as
+EXPIRED at 12:30:20 UTC. The next M30 round finished 112.685 seconds after
+the boundary. At 12:32:10 UTC the installed v0.3 model reported 12 eligible
+instruments, five COLD and seven UNKNOWN. Those counts belong exclusively
+to the original service. Its round completion time cannot be used as a bar
+arrival time. The shadow must wait for renewed eligibility even when all
+M5 finals have already arrived.
+
+### Synthetic classification replay · clean clone at 38b0302
+
+| 42 warm instruments, ms | p50 | p95 | max |
+| --- | ---: | ---: | ---: |
+| Injected close to receipt | 252 | 252 | 252 |
+| Receipt to browser API event | 157 | 273 | 284 |
+| API event to UI frame | 8 | 14 | 14 |
+| Receipt to UI frame | 164 | 281 | 298 |
+| Close to UI frame | 416 | 533 | 550 |
+
+84 simulated cold REST reads, zero reads on the warm M5 burst. 42/42 rows
+matched the unchanged REST reference including side, reasons and v0.2
+baseline. Seven HOT, seven OBSERVING and 28 COLD. REST-only M5 evidence
+required 42 simulated reads and 120/190/240 seconds (p50/p95/max).
+
+At the synthetic M30 boundary, the snapshot was delivered at +10 seconds.
+The isolated repair path required 42 incremental reads and 130/200/250
+seconds on its virtual clock. Replaying that same boundary with the tap
+reused all 42 existing Sentinel kline responses, required zero additional
+reads and matched all 42 repair-path decisions. All rows were classified
+374 ms after snapshot delivery and checked in the DOM by 380 ms. The
+pre-snapshot wait is excluded from both of these wall-clock durations.
+
+The warm targets of p95 under one second after receipt and five seconds
+after close are replay goals. The two tables measure different paths and
+must not be added. A future integrated test requires authorized service
+egress, the actual producer handoff and a metered historical bootstrap.
+It must measure eligibility delay, clock skew, reconnects, service resource
+contention, shared quota pressure and browser load together. No live SLA
+is inferred.
 
 ## Source inventory
 
