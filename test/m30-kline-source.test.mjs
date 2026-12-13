@@ -11,3 +11,8 @@ test('wide collector uses a contiguous warmed window without another kline GET',
  assert.deepEqual(second.state.rows,first.state.rows);
  assert.equal(first.state.lastRound.closeAt,second.state.lastRound.closeAt);
 });
+test('twelve distinct closed WS candles avoid the kline transport',async()=>{
+ const end=1800000000000;let calls=0;const s=m30KlineSource({clock:()=>end+500,transport:{async get(){calls++;throw Error('unexpected REST')}}});
+ for(let i=11;i>=0;i--){const close=end-i*M30;const raw=JSON.stringify({stream:'mockusdt@kline_30m',data:{e:'kline',s:'MOCKUSDT',E:close,k:{s:'MOCKUSDT',i:'30m',x:true,t:close-M30,T:close-1,o:'10',h:'11',l:'9',c:'10',v:'5',q:'50',n:1,V:'0',Q:'20'}}});assert.equal(s.receive(raw),true)}
+ const res=await s.get('/fapi/v1/klines',{symbol:'MOCKUSDT',interval:'30m',limit:12,endTime:end-1},1000);assert.equal((await res.json()).length,12);assert.equal(calls,0);
+});
