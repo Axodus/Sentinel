@@ -37,14 +37,15 @@ export function fromKline(row, step, received, basis = 'BACKFILL_RECEIVED_AT') {
 }
 
 // Binance USD-M raw or combined kline frame. E is exchange time, never availability.
-export function finalFrame(raw, received) {
+export function finalFrame(raw, received, step = M5) {
+  check([M5,M30].includes(step));
   check(typeof raw === 'string' && raw.length <= 16384);
   const body = JSON.parse(raw);
   const event = body.data ?? body, k = event.k;
-  check(event.e === 'kline' && symbolOK(event.s) && k.s === event.s && k.i === '5m' && k.x === true);
-  check(!body.data || body.stream === event.s.toLowerCase() + '@kline_5m');
+  check(event.e === 'kline' && symbolOK(event.s) && k.s === event.s && k.i === (step === M5 ? '5m' : '30m') && k.x === true);
+  check(!body.data || body.stream === event.s.toLowerCase() + '@kline_' + (step === M5 ? '5m' : '30m'));
   check(Number.isSafeInteger(event.E) && event.E >= k.T && event.E <= received);
-  const bar = fromKline([k.t,k.o,k.h,k.l,k.c,k.v,k.T,k.q,k.n,k.V,k.Q], M5, received,'WS_FINAL_RECEIVED_AT');
+  const bar = fromKline([k.t,k.o,k.h,k.l,k.c,k.v,k.T,k.q,k.n,k.V,k.Q], step, received,'WS_FINAL_RECEIVED_AT');
   return {symbol:event.s, bar:{...bar, exchangeAt:iso(event.E)}};
 }
 
