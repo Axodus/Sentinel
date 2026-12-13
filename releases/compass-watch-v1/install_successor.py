@@ -467,9 +467,28 @@ def rollback(*,root='/',runner=None,probe=None,clock=time.time,uid=None,gid=None
             if str(recovery)=='ROLLBACK_ABORTED_SUCCESSOR_RESTORED':raise
             raise RuntimeError('ROLLBACK_INCOMPLETE:'+str(recovery)) from cause
 
+def observe_trial():
+    if os.geteuid()!=0: fail('ADMIN_REQUIRED')
+    account=pwd.getpwnam('ax-sentinel')
+    stage('/',NEW,PACKAGE,MANIFEST,0,0)
+    policy_raw=regular(Path(POLICY),0o440,0,account.pw_gid)
+    scope_raw=regular(Path(NEW_SCOPE),0o440,0,account.pw_gid)
+    authority(Path(NEW),policy_raw,scope_raw)
+    policy=json.loads(policy_raw)
+    fields=props(real_runner);check_props(fields,NEW,policy)
+    if fields.get('ActiveState')!='active':fail('SUCCESSOR_NOT_ACTIVE')
+    ready()
+    check_trial_idle()
+    ips=route_check(policy)
+    measurement(ips,preflight=True)
+    check_trial_idle()
+    measurement(ips,preflight=False)
+    check_trial_idle()
+    return {'status':'SHADOW_CURRENT','snapshotSource':'SENTINEL_REST','maxSeconds':2520}
+
 if __name__=='__main__':
-    a=argparse.ArgumentParser();a.add_argument('action',choices=['validate','install','rollback']);args=a.parse_args()
+    a=argparse.ArgumentParser();a.add_argument('action',choices=['validate','install','rollback','observe']);args=a.parse_args()
     if args.action=='validate':
         unpack(ARCHIVE.read_bytes(),PACKAGE,MANIFEST)
         print(json.dumps({'status':'PACKAGE_VALIDATED','package':PACKAGE,'manifest':MANIFEST},separators=(',',':')))
-    else:print(json.dumps(install() if args.action=='install' else rollback(),separators=(',',':')))
+    else:print(json.dumps(install() if args.action=='install' else observe_trial() if args.action=='observe' else rollback(),separators=(',',':')))

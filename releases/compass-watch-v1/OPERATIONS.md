@@ -36,8 +36,8 @@ sudo /usr/bin/python3 -IB - "$ACTION" <<'PY'
 import hashlib,os,pathlib,shutil,stat,subprocess,sys,tempfile
 source=pathlib.Path('/home/axodus/.codex/worktrees/compass-m30-watch/Sentinel/releases/compass-watch-v1')
 action=sys.argv[1]
-if action not in ('install','rollback'): raise SystemExit('INVALID_ACTION')
-expected={'install_successor.py':'8b0fde6bbae8c93d84ae2e47ea2025afd413d7446dad94b2c6b09c4d344c67a0',
+if action not in ('install','rollback','observe'): raise SystemExit('INVALID_ACTION')
+expected={'install_successor.py':'ceb3642a0f48e991b250e7f442c83da1e4f8c2ce25d2c77e7906c6fa8257a052',
           'out/SENTINEL-WATCH.tar.gz':'2d1065a5fa144a46d4d53322d7e0837f21bf428715b47f0246115d06dbf29375'}
 protected=pathlib.Path(tempfile.mkdtemp(prefix='sentinel-watch-',dir='/run'))
 os.chmod(protected,0o700)
@@ -61,3 +61,5 @@ PY
 ```
 
 Expected install result: `SUCCESSOR_READY` with the pinned package and manifest. A refusal or rollback is **not** operational acceptance. Confirm `/api/state?profile=M30` preflight PASS and watchdog status, the shadow read route on loopback with its header, and no change to private C06/history. The real trial is accepted only after a scheduled M30 close produces a completed, nonzero-coverage Sentinel receipt and the shadow report uses the matching cutoff. If the original lock is orphaned, stop; ownership/liveness must be proven and the artifact preserved through a separate reversible procedure.
+
+To run one restricted observation after installation, use the same block with `ACTION=observe`. The result requires `SHADOW_FINISHED` with `CURRENT`, and reports `snapshotSource=SENTINEL_REST`. The observer receives M5 WebSocket closes but the Sentinel eligibility snapshot remains produced by the existing REST cycle. It does not validate an independent WS Sentinel snapshot or claim end-to-end WS collection. Runtime is bounded at 2,520 seconds; failed or timed-out trials stop the transient unit.

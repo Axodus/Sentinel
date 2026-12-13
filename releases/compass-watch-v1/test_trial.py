@@ -34,4 +34,19 @@ class Trial(unittest.TestCase):
             self.assertTrue(child.killed and child.waited)
             self.assertEqual(list(Path(directory).iterdir()),[])
 
+    def test_observe_action_runs_preflight_then_measurement(self):
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            for name,value in [('stage',None),('authority',None),('check_props',None),('ready',None),('check_trial_idle',None)]:
+                stack.enter_context(patch.object(tx,name,return_value=value))
+            stack.enter_context(patch.object(tx.os,'geteuid',return_value=0))
+            stack.enter_context(patch.object(tx.pwd,'getpwnam',return_value=type('A',(),{'pw_gid':1})()))
+            stack.enter_context(patch.object(tx,'regular',side_effect=[b'{"routeAddresses":[]}',b'{}']))
+            stack.enter_context(patch.object(tx,'props',return_value={'ActiveState':'active'}))
+            stack.enter_context(patch.object(tx,'route_check',return_value=['8.8.8.8']))
+            measure=stack.enter_context(patch.object(tx,'measurement'))
+            result=tx.observe_trial()
+            self.assertEqual(result['snapshotSource'],'SENTINEL_REST')
+            self.assertEqual([call.kwargs for call in measure.call_args_list],[{'preflight':True},{'preflight':False}])
+
 if __name__=='__main__':unittest.main()

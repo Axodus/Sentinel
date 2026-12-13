@@ -8,7 +8,7 @@ ast.parse(block)
 assert hashlib.sha256((here/'install_successor.py').read_bytes()).hexdigest() in block
 assert hashlib.sha256((here/'out/SENTINEL-WATCH.tar.gz').read_bytes()).hexdigest() in block
 with tempfile.TemporaryDirectory(prefix='sentinel-watch-wrapper-') as root:
-    safe=block.replace("('install','rollback')","('install','rollback','validate')")
+    safe=block.replace("('install','rollback','observe')","('install','rollback','observe','validate')")
     safe=safe.replace("dir='/run'",f"dir={root!r}")
     result=subprocess.run(['/usr/bin/python3','-IB','-','validate'],input=safe,
         text=True,capture_output=True,check=True)
