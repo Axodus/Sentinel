@@ -13,16 +13,16 @@ sys.path[:0]=[str(HERE/"out"),str(V03)]
 import install_successor as tx
 import test_install_successor as prior
 
-prior.R1=Path(sys.argv.pop(1)).resolve()/"SENTINEL-PAPER-M1-V1.tar.gz"
+prior.R1=Path(sys.argv.pop(1)).resolve()/"SENTINEL-SHADOW.tar.gz"
 read_release=prior.read_release
-prior.read_release=lambda path,digest,manifest,count:read_release(path,digest,manifest,38)
+prior.read_release=lambda path,digest,manifest,count:read_release(path,digest,manifest,44)
 
 
 class Transaction(prior.TransactionTests):
     def setUp(self):
         super().setUp()
         paper=tx.p(self.root,tx.PAPER)
-        paper.write_bytes(tx.json_bytes(dict(packageSha256=tx.BASE,consumer="PAPER_M1",
+        paper.write_bytes(tx.json_bytes(dict(packageSha256="8207730560997c7f1f287c82e6b9daa1799ea1a02c5f3b99b0b18d48600ab791",consumer="PAPER_M1",
             sentinelPolicyId="fixture-policy",expiresAt=prior.NOW*1000-1000000)))
         paper.chmod(0o440)
         self.paper=paper
@@ -48,6 +48,16 @@ class Transaction(prior.TransactionTests):
             r=subprocess.run(cmd,check=True,capture_output=True,text=True,env=dict(PATH='/usr/bin:/bin',HOME=home))
             self.assertEqual(json.loads(r.stdout.splitlines()[-1]),dict(status='PACKAGE_VALIDATED',
                 package=tx.PACKAGE,manifest=tx.MANIFEST))
+
+    def test_fixture_wrapper_refuses_mutating_actions(self):
+        for action in ("apply", "rollback"):
+            result = subprocess.run(
+                ["/bin/bash", HERE / "out/apply.sh", action],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stderr.strip(), "SHADOW_OWNER_NOT_BOUND")
+        self.assertEqual(self.snapshot(self.configs), self.before)
+        self.assert_history()
 
     def test_invalid_window_or_unhandled_close_refuses_before_stop(self):
         for second in (299,1741):

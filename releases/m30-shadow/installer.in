@@ -20,12 +20,12 @@ import tempfile
 import time
 from pathlib import Path
 
-BASE = "8207730560997c7f1f287c82e6b9daa1799ea1a02c5f3b99b0b18d48600ab791"
-BASE_MANIFEST = "919b7dc36c2dbce1b37dcc88ca29b12151b6a7b917824a97899010eec16dc03e"
+BASE = "cb8a0a857098aba17ebe5e87f348b265ba0f2794ced96ea13ae734858b1f78cd"
+BASE_MANIFEST = "46c92a027c299233291fefded3a70050299dcdaab5456bb50dd2556d92f33bed"
 PACKAGE = "@PACKAGE@"
 MANIFEST = "@MANIFEST@"
-OLD = "/opt/axodus/sentinel-profile-watch-dev-v1-compass-meter-r2-ui-v2-watchdog-continuous-r1-compass-hot-v03-paper-m1-v1"
-NEW = OLD + "-shadow1"
+OLD = "/opt/axodus/sentinel-profile-watch-dev-v1-compass-meter-r2-ui-v2-watchdog-continuous-r1-compass-hot-v03-paper-m1-v1-shadow1"
+NEW = OLD + "-meter-trial"
 PAPER = "/etc/axodus/sentinel/paper-m1-v1.json"
 UNIT = "/etc/systemd/system/sentinel-profile-watch-dev-v1.service"
 POLICY = "/etc/axodus/sentinel/sentinel-profile-watch-dev-v2.json"
@@ -110,7 +110,7 @@ def verify_archive(data):
     manifest, files = unpack(data)
     if sha(manifest) != MANIFEST:
         raise RuntimeError("MANIFEST_HASH_MISMATCH")
-    verify_payload(manifest_entries(manifest, 44), files)
+    verify_payload(manifest_entries(manifest, 45), files)
     return manifest, files
 
 
@@ -125,10 +125,9 @@ def verify_runtime_contract(files):
 
 
 def verify_delta(original, files):
-    if (files.keys() != original.keys() | {PROFILE + "/shadow/" + name + ".mjs"
-            for name in ("bars","m30-evidence","evaluator","feed","compare","observe")}
+    if (files.keys() != original.keys() | {PROFILE + "/shadow/supervisor-control.mjs"}
             or {name for name, data in original.items() if files[name] != data} != {
-                SERVER, CONTROLLER, PROFILE + "/manual-public-r1m3.mjs"}
+                CONTROLLER, PROFILE + "/shadow/observe.mjs"}
             or files[CONTROLLER] != successor_controller(original[CONTROLLER])):
         raise RuntimeError("UNEXPECTED_PAYLOAD_DELTA")
     verify_runtime_contract(files)
@@ -139,10 +138,6 @@ def successor_controller(original):
     marker = b"const LEGACY_PACKAGE_SHA256S = Object.freeze([\n"
     if original.count(stage) != 1 or original.count(marker) != 1 or BASE.encode() in original:
         raise RuntimeError("PREDECESSOR_CONTROLLER_CONTRACT_MISMATCH")
-    marker_mock = b"return { get: async (path, query, timeout, signal) => {"
-    if original.count(marker_mock)!=1:
-        raise RuntimeError("TRANSPORT_WRAPPER_MISMATCH")
-    original = original.replace(marker_mock, b"return { offlineMock: offlineMock && upstream.offlineMock === true, get: async (path, query, timeout, signal) => {")
     return original.replace(stage, f"stage: '{NEW}',".encode()).replace(
         marker, marker + f"  '{BASE}',\n".encode())
 
@@ -162,7 +157,7 @@ def verify_stage(stage, uid, gid, package=BASE, manifest_hash=BASE_MANIFEST):
     data = read_regular(stage / "MANIFEST.json", 0o444, uid, gid)
     if current != binding(package, manifest_hash) or sha(data) != manifest_hash:
         raise RuntimeError("STAGE_BINDING_MISMATCH")
-    entries = manifest_entries(data, 38 if package == BASE else 44)
+    entries = manifest_entries(data, 44 if package == BASE else 45)
     files = {}
     for item in stage.rglob("*"):
         if stat.S_ISDIR(item.lstat().st_mode):
@@ -577,7 +572,7 @@ def install(*, root="/", runner=None, probe=None, state_probe=None, clock=time.t
         raise RuntimeError("SUCCESSOR_ROLLED_BACK:" + stage) from cause
 
 
-UNIT_SHA = "52e9f5141ab401499e838215f8014b10abeb5d543179517c45f11a58dcb0c908"
+UNIT_SHA = "9f436a7a6d9e5d317e9f12ad2bf686ec529086e27c58b78455efd05b891a5551"
 TRIAL = "sentinel-m30-shadow-check.service"
 SEED = "/api/compass-shadow?profile=M30"
 
@@ -588,7 +583,7 @@ def guard_paper(root, uid, group, policy, now):
         return
     # Never rewrite, renew or transfer a previous PAPER_M1 allowance.
     obj = json.loads(read_regular(path, 0o440, uid, group))
-    if (obj.get("packageSha256") != BASE or obj.get("consumer") != "PAPER_M1"
+    if (obj.get("packageSha256") != "8207730560997c7f1f287c82e6b9daa1799ea1a02c5f3b99b0b18d48600ab791" or obj.get("consumer") != "PAPER_M1"
             or obj.get("sentinelPolicyId") != policy["policyId"]
             or type(obj.get("expiresAt")) is not int or obj["expiresAt"] > now * 1000):
         raise RuntimeError("PAPER_AUTHORITY_NOT_EXPIRED_OR_MISMATCH")
@@ -852,31 +847,16 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=["validate","apply","rollback"])
     action=parser.parse_args().action
-    installed=False
     try:
         _, files=verify_archive(ARCHIVE.read_bytes())
         verify_runtime_contract(files)
         if action=="validate":
             print(json.dumps({"status":"PACKAGE_VALIDATED","package":PACKAGE,"manifest":MANIFEST}))
             return 0
-        if os.geteuid()!=0:
-            raise RuntimeError("ADMIN_REQUIRED")
-        if action=="rollback":
-            print(json.dumps(rollback()))
-            return 0
-        check_trial_idle()
-        mark("INSTALL_PREFLIGHT")
-        status=install()
-        installed=True
-        ips=status.pop("pins")
-        print(json.dumps(status),flush=True)
-        measurement(ips)
-        check_trial_idle()
-        mark("SHADOW_COMPLETE")
-        return 0
+        raise RuntimeError("SHADOW_OWNER_NOT_BOUND")
     except (OSError,RuntimeError,subprocess.SubprocessError,ValueError) as error:
         reason=str(error) if type(error) is RuntimeError else type(error).__name__
-        print(json.dumps({"status":"INSTALLED_TRIAL_UNVERIFIED" if installed else "BLOCKED","reason":reason}))
+        print(json.dumps({"status":"BLOCKED","reason":reason}))
         return 2
 
 

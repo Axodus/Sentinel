@@ -1,5 +1,26 @@
 # Compass M30 rollover trial
 
+## Successor transaction fixture
+
+The current checkout validates transaction mechanics against the immutable
+`cb8a0a857098aba17ebe5e87f348b265ba0f2794ced96ea13ae734858b1f78cd`
+predecessor. Pass the directory containing that exact `SENTINEL-SHADOW.tar.gz`
+to `bash releases/m30-shadow/verify.sh`. The generated files in `out/` are
+test fixtures. Their wrapper refuses apply and rollback before privilege escalation.
+The transaction tests simulate systemd with temporary state.
+
+The installed Compass scope covers closed candles. The wide M30 collector
+also needs exchange metadata and depth. At weight two per depth read,
+517 instruments need 1,034 weight for depth alone. The existing Compass
+budget is ten per minute. A complete parallel run with that budget needs
+a protected handoff of those inputs from the Sentinel collector at the same
+cutoff. The existing read path carries ticker evidence and the comparison
+seed. It has no complete exchange metadata and depth handoff for that cutoff.
+
+## Historical release record
+
+The steps and hashes below describe the original `cb8a0a85…` release.
+
 Local DEV, one boundary. The installed dashboard stays on REST. No order path,
 new REST allowance, subscription daemon, manual scan or watchdog change.
 
