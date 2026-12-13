@@ -143,6 +143,13 @@ export async function startProfileWatchServer({ stateDirectory, fixturePath = jo
         if (watchdog) current.watchdog = await watchdog.snapshot();
         send(200, liveController ? { ...current, mode: 'LIVE_DEV_PUBLIC', source: liveSource,
           operationallyActionable: false, preflight: initialPreflight } : current);
+      } else if (request.method === 'GET' && url.pathname === '/api/shadow-ticker') {
+        if (!liveController?.shadowTickerBroker || request.headers.host !== `127.0.0.1:${server.address().port}` ||
+            request.headers.origin || request.headers['x-sentinel-shadow'] !== '1' ||
+            [...url.searchParams.keys()].some(key => key !== 'closeAt') || url.searchParams.getAll('closeAt').length !== 1)
+          return send(403, { error: 'LOCAL_ONLY' });
+        try { return send(200, await liveController.shadowTickerBroker.read(url.searchParams.get('closeAt'))); }
+        catch { return send(503, { error: 'SHADOW_TICKER_UNAVAILABLE' }); }
       } else if (request.method === 'GET' && url.pathname === '/api/compass') {
         if (url.searchParams.get('profile') !== 'M30') return send(400, { error: 'PROFILE_NOT_AVAILABLE' });
         const current = readModelPath ? await readModel() : { ...await watch.getState(), scheduleFailure };
