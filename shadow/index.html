@@ -34,7 +34,7 @@ th{font-weight:500;color:#aabbcf}td:first-child{font-weight:650}td:nth-child(n+5
 const el=id=>document.getElementById(id), body=document.querySelector('tbody');
 const rows=new Map(), events=new EventSource('/api/events');
 const time=t=>t?t.slice(11,23):'—', delay=v=>v==null?'—':v+' ms';
-let timeout, close, expiry;
+let timeout, close, expiry, sentinelClose;
 function clear(){
   clearTimeout(expiry); rows.clear();body.replaceChildren();el('health').textContent='Unavailable';
   el('coverage').textContent='—';el('connection').textContent='Disconnected';
@@ -42,6 +42,10 @@ function clear(){
 events.onerror=clear;
 events.onmessage=event=>{
   const delivered=Date.now(), s=JSON.parse(event.data);
+  const nextSentinel=Date.parse(s.sentinel?.closeAt), nextM5=Date.parse(s.closeAt);
+  if(!Number.isFinite(nextSentinel)||!Number.isFinite(nextM5)||
+     (sentinelClose&&nextSentinel<sentinelClose)||(close&&nextM5<Date.parse(close))) return;
+  sentinelClose=nextSentinel;
   clearTimeout(timeout); timeout=setTimeout(clear,3500);
   if(close!==s.closeAt){ rows.clear();body.replaceChildren();close=s.closeAt; }
   clearTimeout(expiry);
@@ -61,6 +65,14 @@ events.onmessage=event=>{
   el('context').textContent='M30 '+time(s.sentinelCloseAt)+(s.m30Reused?' · Reused M30 bars '+s.m30Reused+' / '+s.eligible:'')+' · REST '+s.restStatus.replaceAll('_',' ')+' · Updated '+time(s.asOf);
   if(!s.changed) for(const [key,tr] of rows) if(!s.results.some(r=>r.symbol===key)){tr.remove();rows.delete(key);}
   for(const r of s.results){
+    if(s.sentinel?.fingerprint && r.state!=='UNKNOWN' &&
+       (r.sentinelFingerprint!==s.sentinel.fingerprint || r.m30CloseAt!==s.sentinel.closeAt ||
+        r.m5CloseAt!==s.closeAt)) {
+      rows.get(r.symbol)?.remove();
+      rows.delete(r.symbol);
+      el('health').textContent='Inconsistent snapshot';
+      continue;
+    }
     const tr=rows.get(r.symbol)||body.insertRow();
     rows.set(r.symbol,tr);
     const key=JSON.stringify(r);
@@ -76,6 +88,18 @@ events.onmessage=event=>{
       tr.insertCell().textContent=cell;
     tr.dataset.delivered=delivered;
     tr.dataset.close=r.m5CloseAt||'';
+    tr.dataset.fingerprint=r.sentinelFingerprint||'';
+    const identity=JSON.stringify([r.symbol,r.m5CloseAt,r.sentinelFingerprint]);
+    if(r.state!=='UNKNOWN' && r.sentinelFingerprint && tr.frameIdentity!==identity){
+      tr.frameIdentity=identity;
+      tr.dataset.frameAt='';
+      requestAnimationFrame(()=>{
+        if(tr.isConnected&&tr.frameIdentity===identity&&tr.dataset.state!=='UNKNOWN'&&!tr.dataset.frameAt){
+          tr.dataset.frameAt=String(Date.now());
+          tr.dataset.frameSource=s.delivery;
+        }
+      });
+    }
   }
 };
 </script></body></html>

@@ -38,11 +38,14 @@ export async function browser() {
     });
   }
   const run=async expression=>(await call('Runtime.evaluate',{expression,returnByValue:true})).result.value;
-  return {
-    async load(url, probe, targetISO) {
+  async function navigate(url) {
       const {targetId}=await call('Target.createTarget',{url:'about:blank'});
       sessionId=(await call('Target.attachToTarget',{targetId,flatten:true})).sessionId;
       await call('Page.navigate',{url});
+  }
+  return {navigate,
+    async load(url, probe, targetISO) {
+      await navigate(url);
       if (probe) {
         await until(()=>run("document.getElementById('connection')?.textContent==='Connected'"));
         await run(`window.seen={};new MutationObserver(records=>{

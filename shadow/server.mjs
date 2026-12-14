@@ -20,7 +20,7 @@ export async function dashboard(view, port = 0, probe = false, watch = null) {
     if (req.url === '/api/compass') return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(view()));
     if (req.url === '/api/events' && listeners.size < 8) {
       res.writeHead(200,{'Content-Type':'text/event-stream'});
-      res.write('data: '+JSON.stringify(view())+'\n\n');
+      res.write('data: '+JSON.stringify({...view(),delivery:'INITIAL'})+'\n\n');
       listeners.add(res);
       res.on('close',()=>listeners.delete(res));
       return;
@@ -28,14 +28,14 @@ export async function dashboard(view, port = 0, probe = false, watch = null) {
     res.writeHead(404).end();
   });
   await new Promise((resolve,reject)=>server.once('error',reject).listen(port,'127.0.0.1',resolve));
-  function publish(state, symbol) {
-    const payload = symbol ? {...state,changed:symbol,results:state.results.filter(x=>x.symbol===symbol)} : state;
+  function publish(state, symbol, delivery = 'SSE') {
+    const payload = symbol ? {...state,delivery,changed:symbol,results:state.results.filter(x=>x.symbol===symbol)} : {...state,delivery};
     for (const res of listeners) {
       if (res.writableLength > 1_000_000) res.destroy();
       else res.write('data: '+JSON.stringify(payload)+'\n\n');
     }
   }
-  const heartbeat = setInterval(()=>publish(view()),1000);
+  const heartbeat = setInterval(()=>publish(view(),undefined,'RECONCILIATION'),1000);
   return { url:'http://127.0.0.1:'+server.address().port, publish, close() {
     clearInterval(heartbeat);
     for (const res of listeners) res.end();

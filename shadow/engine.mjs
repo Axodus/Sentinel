@@ -61,7 +61,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     if (token !== generation || !eligible() || !result || result.m5CloseAt !== iso(cutoff(clock(),M5)) ||
       Date.parse(result.expiresAt) <= clock()) return;
     const received = Date.parse(tail.availableAt);
-    decisions.set(symbol,{ ...result, m30CloseAt:context.closeAt, m30ReceivedAt:context.availableAt,
+    decisions.set(symbol,{ ...result, sentinelFingerprint:binding, m30CloseAt:context.closeAt, m30ReceivedAt:context.availableAt,
       m30Basis:context.availabilityBasis, receivedAt:tail.availableAt, basis:tail.availabilityBasis,
       closeToReceiveMs:received-end(s.m5), receiveToPublishMs:clock()-received });
     emit(symbol);
