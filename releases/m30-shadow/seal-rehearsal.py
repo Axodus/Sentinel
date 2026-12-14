@@ -16,6 +16,7 @@ SOURCES = (
     'releases/compass-hot-v03/overlay',
     'releases/compass-hot-v03/test',
     'test/p0-integrated-replay.test.mjs',
+    'test/export-preclose.test.mjs',
 )
 SUFFIXES = {'.mjs', '.js', '.py', '.html', '.json'}
 

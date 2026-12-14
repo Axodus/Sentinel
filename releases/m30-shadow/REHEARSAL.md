@@ -23,3 +23,12 @@ requires the exact candidate digest bound to the V2 scope, an isolated transient
 unit, the same pre-close state projection, and a browser frame correlated to its
 M30 cutoff and fingerprint. The V2 contract admits depth20 at 500 ms; 100 ms
 is fixture comparison only.
+
+`shadow/export-preclose.mjs` implements a one-shot projection for a process
+running as the store owner. It requires a root-owned, read-only stage binding
+and manifest, a private owner-only store, the exact predecessor package digest,
+and the previous M30 cutoff. It reads the state file without initializing the
+store and writes only the small projection to stdout. It has not been run on
+the protected host state. Its fixture covers wrong binding, wrong cutoff, and
+unsafe directory permissions. It does not install an API or export receipt or
+lock contents.
