@@ -8,7 +8,9 @@ const stream = symbol => symbol.toLowerCase() + '@kline_5m';
 const empty = (symbol, side, reason) => ({ symbol, side, state:'UNKNOWN', reasons:[reason] });
 
 // The transport receives only stream identifiers. There is no network implementation here.
-export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, publish = () => {} }) {
+export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, publish = () => {},
+  mode = 'SYNTHETIC_SHADOW' }) {
+  if(!['SYNTHETIC_SHADOW','LIVE_DEV_PUBLIC'].includes(mode))throw Error('SHADOW_MODE_INVALID');
   const series = new Map(), jobs = new Map(), decisions = new Map();
   let members = new Map(), tracked = new Set(), generation = 0, connection = 0, session, snapshot, binding;
   let connected = false, request, repairJob, restStatus = 'IDLE', cursor = 0, revision = 0;
@@ -27,7 +29,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
   function view() {
     const results = [...members].map(([symbol,side]) => visible(symbol,side));
     const covered = results.filter(x => x.state !== 'UNKNOWN').length;
-    return { source:'SYNTHETIC_SHADOW', modelVersion:'COMPASS_M5_TREND_V0_3_PULLBACK_HOT',
+    return { source:mode, modelVersion:'COMPASS_M5_TREND_V0_3_PULLBACK_HOT',
       m30Reused:results.filter(r=>r.m30Basis==='SENTINEL_RECEIVED_AT').length,
       revision, connected, restStatus, asOf:iso(clock()), closeAt:iso(cutoff(clock(),M5)),
       sentinelCloseAt:snapshot?.lastRound.closeAt ?? null, covered, eligible:results.length,
@@ -54,7 +56,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     const tail = s.m5.at(-1);
     if (decisions.get(symbol)?.m5CloseAt === tail.closeAt) return;
     const row = snapshot.rows.find(x => x.symbol === symbol);
-    const evidence = { m5:s.m5, m30:s.m30, evidenceRef:'synthetic:'+symbol+':'+tail.closeAt,
+    const evidence = { m5:s.m5, m30:s.m30, evidenceRef:(mode==='LIVE_DEV_PUBLIC'?'ws:':'synthetic:')+symbol+':'+tail.closeAt,
       evidenceDeadlineAt:iso(end(s.m5)+M5) };
     const output = await projectCompass({...snapshot, rows:[row]}, {now, evaluate, evidenceBySymbol:{[symbol]:evidence}});
     const result = output.results[0];
@@ -124,8 +126,12 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     request?.abort();
     decisions.clear(); members.clear(); tracked.clear(); snapshot = null;
     const r = state?.lastRound;
-    if (state?.synthetic !== true || state.source !== 'RECORDED_BINANCE_USDM_PUBLIC' ||
-        state.mode !== 'RECORDED_R1M3' || state.health !== 'VALID_DATA' || r?.terminalState !== 'COMPLETED' ||
+    if (!(mode==='SYNTHETIC_SHADOW' && state?.synthetic === true &&
+          state.source === 'RECORDED_BINANCE_USDM_PUBLIC' && state.mode === 'RECORDED_R1M3' ||
+          mode==='LIVE_DEV_PUBLIC' && state?.synthetic !== true &&
+          state.source === 'BINANCE_USDM_PUBLIC_REST' && state.mode === 'LIVE_DEV_PUBLIC' &&
+          state.preflight?.status === 'PASS') ||
+        state.health !== 'VALID_DATA' || r?.terminalState !== 'COMPLETED' ||
         r.closeAt !== iso(cutoff(clock(),M30)) || !(Date.parse(r.collectedAt) >= Date.parse(r.closeAt) &&
         Date.parse(r.finishedAt) >= Date.parse(r.collectedAt) && Date.parse(r.finishedAt) <= clock()) ||
         !Array.isArray(state.rows) || state.rows.length > 1000 || new Set(state.rows.map(x=>x?.symbol)).size !== state.rows.length) {
