@@ -100,3 +100,48 @@ export function createDepthBook({symbol, clock = Date.now, maxAgeMs = 60_000, ma
     status:()=>status,
   };
 }
+
+// Partial depth is accepted only as a complete replacement of both top-20
+// sides. A diff update, sparse side or crossed book cannot hydrate this cache.
+export function createPartialDepth({symbols, intervalMs, clock=Date.now, maxAgeMs=60_000}) {
+  if(![100,500].includes(intervalMs)||!Array.isArray(symbols)||!symbols.length||
+     symbols.length>1000||new Set(symbols).size!==symbols.length||!symbols.every(m30SymbolOK)||
+     !id(maxAgeMs)||maxAgeMs>60_000)throw Error('PARTIAL_DEPTH_CONFIG_INVALID');
+  const streams=new Map(symbols.map(symbol=>[symbol.toLowerCase()+'@depth20@'+intervalMs+'ms',symbol]));
+  const books=new Map(), highWater=new Map();
+  let generation=0, connected=false;
+  return {
+    streams:[...streams.keys()],
+    open(){books.clear();highWater.clear();connected=true;return ++generation;},
+    close(token){if(token===generation){connected=false;books.clear();highWater.clear();}},
+    receive(token,raw){
+      if(!connected||token!==generation||typeof raw!=='string'||raw.length>32768)return false;
+      let message;
+      try{message=JSON.parse(raw);}catch{return false;}
+      const symbol=streams.get(message?.stream), event=message?.data, receivedAt=clock();
+      if(!symbol||event?.s!==symbol)return false;
+      const previous=highWater.get(symbol);
+      if(previous&&id(event.u)&&event.u<=previous.u)return false;
+      if(event.e!=='depthUpdate'||![event.E,event.T,event.U,event.u,event.pu].every(id)||
+          event.U>event.u||event.pu>=event.u||event.T>event.E||event.E>receivedAt||
+          receivedAt-event.T>maxAgeMs||previous&&event.T<previous.T||
+          !levels(event.b,20)||!levels(event.a,20)||event.b.length!==20||event.a.length!==20||
+          !event.b.every(([price],i)=>i===0||Number(price)<Number(event.b[i-1][0]))||
+          !event.a.every(([price],i)=>i===0||Number(price)>Number(event.a[i-1][0]))||
+          Number(event.b[0][0])>=Number(event.a[0][0])){
+        books.delete(symbol);
+        return false;
+      }
+      highWater.set(symbol,{u:event.u,T:event.T});
+      books.set(symbol,{bids:event.b,asks:event.a,E:event.E,T:event.T,
+        receivedAt,lastUpdateId:event.u});
+      return true;
+    },
+    read(symbol,cutoff){
+      const book=books.get(symbol), now=clock();
+      if(!book||!Number.isSafeInteger(cutoff)||cutoff>now||book.T<cutoff||
+          book.receivedAt>now||now-book.T>maxAgeMs)throw Error('PARTIAL_DEPTH_NOT_CURRENT');
+      return structuredClone(book);
+    },
+  };
+}

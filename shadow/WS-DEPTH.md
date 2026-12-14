@@ -43,3 +43,26 @@ Manual and scheduled runs share the same notification path. The polling
 reconciliation still covers Compass and missed notifications. The test
 `node --test test/round-events.test.mjs` exercises loopback publication
 ordering and verifies that subscriptions do not start a scan.
+
+## Partial depth pilot replay
+
+The partial-depth adapter checks each frame as a full replacement of both
+top-20 sides. It rejects sparse frames, crossed books, invalid decimal
+levels, old session callbacks and stale snapshots. The diff adapter
+remains available for cases that require sequence reconstruction.
+
+Run the integrated replay and the 517-symbol synthetic depth load with:
+
+```sh
+node --test test/p0-integrated-replay.test.mjs test/ws-depth.test.mjs
+node shadow/depth20-replay-budget.mjs 100
+node shadow/depth20-replay-budget.mjs 500
+```
+
+The integrated replay exercises one symbol across two closes. It sends real
+store output into the Compass worker, warms the WATCH symbol before
+promotion and verifies both results through the served dashboard's event
+stream. The baseline uses the same candle series, books and prior close.
+The 517-symbol depth load reports decoded JSON bytes, process CPU and
+sampled RSS. Those measurements exclude TLS, exchange traffic and browser
+rendering.

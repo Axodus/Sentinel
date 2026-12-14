@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createSharedPublicMeter, publicRequestWeight} from '../runtime/r1/trading-core/services/trading-core/compass/shared-public-meter.mjs';
 import assert from 'node:assert/strict';
-import {createDepthBook} from '../shadow/ws-depth.mjs';
+import {createDepthBook,createPartialDepth} from '../shadow/ws-depth.mjs';
 import {wideM30Rows} from '../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/m30-wide-round.mjs';
 
 const target=1_800_000_000_000, step=1_800_000, symbol='FIXUSDT';
@@ -73,4 +73,25 @@ test('the existing Compass budget refuses a 1000 level bootstrap before dispatch
     assert.equal(cost,20);
     await assert.rejects(meter.reserve('COMPASS',cost),/SHARED_METER_BUDGET_EXHAUSTED/);
   }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('partial depth accepts each cadence as a full replacement and rejects sparse frames',()=>{
+  let now=target+100;
+  const snapshot=seed();
+  for(const intervalMs of [100,500]){
+    const partial=createPartialDepth({symbols:[symbol],intervalMs,clock:()=>now});
+    const token=partial.open();
+    const frame=(u,patch={})=>JSON.stringify({stream:`fixusdt@depth20@${intervalMs}ms`,
+      data:{s:symbol,e:'depthUpdate',E:now,T:now,U:u,u,pu:u-1,
+        b:snapshot.bids.slice(0,20),a:snapshot.asks.slice(0,20),...patch}});
+    assert.equal(partial.receive(token,frame(20)),true);
+    assert.equal(partial.receive(token,frame(20,{b:[]})),false);
+    assert.equal(partial.read(symbol,target).lastUpdateId,20);
+    assert.equal(partial.receive(token,frame(21,{b:snapshot.bids.slice(0,19)})),false);
+    assert.equal(partial.receive(token,frame(20)),false);
+    assert.throws(()=>partial.read(symbol,target),/NOT_CURRENT/);
+    assert.equal(partial.receive(token,frame(23)),true);
+    partial.close(token);
+    assert.throws(()=>partial.read(symbol,target),/NOT_CURRENT/);
+  }
 });

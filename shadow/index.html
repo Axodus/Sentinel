@@ -24,6 +24,7 @@ th{font-weight:500;color:#aabbcf}td:first-child{font-weight:650}td:nth-child(n+5
 <div><small>Stream</small><b id="connection">—</b></div>
 </section>
 <p id="context"></p>
+<p id="sentinel-summary" aria-live="polite"></p>
 <main><table aria-label="Compass M5 qualifications"><thead><tr>
 <th>Pair</th><th>Side</th><th>State</th><th>Evidence age</th><th>Received · UTC</th><th>Close → receipt</th>
 <th>Receipt → publish</th><th>Valid until · UTC</th>
@@ -51,6 +52,8 @@ events.onmessage=event=>{
     }
     el('health').textContent='Expired';el('coverage').textContent='0 / '+s.eligible;
   },remaining);
+  if(s.sentinel) el('sentinel-summary').textContent='Sentinel M30 '+time(s.sentinel.closeAt)
+    +' · '+s.sentinel.evaluated+' evaluated · '+s.sentinel.watching+' watching · '+s.sentinel.eligible+' eligible';
   el('coverage').textContent=s.covered+' / '+s.eligible;
   el('health').textContent=s.status;
   el('close').textContent=time(s.closeAt);
