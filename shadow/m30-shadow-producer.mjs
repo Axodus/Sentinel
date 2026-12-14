@@ -12,7 +12,9 @@ export function createM30ShadowProducer({directory,transport,admit,clock=Date.no
  const source=m30KlineSource({transport,clock,requireWebSocketFinal}),store=new ProfileWatchStore(directory);
  const fixture={schemaVersion:1,profileId:'M30',cycles:[],identity:'shadow-isolated-v1'};
  let active=false,sequence=0, proof;
- const watch=createProfileWatch({store,fixture,clock,collectCycle:async({evaluatedAt})=>{
+ const watch=createProfileWatch({store,fixture,clock,
+  sourceMode:sourceLabel==='BINANCE_USDM_PUBLIC_REST'?'BINANCE_USDM_PUBLIC_REST':'SIMULATED_PUBLIC_REST',
+  collectCycle:async({evaluatedAt})=>{
    const adapter=createBoundedPublicRound({wide:true,transport:source,now:clock,consumeAuthorization:admit,sourceLabel,pace});
    const result=await adapter.run({authorizationId:`shadow-${++sequence}`,evaluatedAt});
    proof=roundProof(result,new Date(evaluatedAt).toISOString());
