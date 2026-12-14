@@ -1,5 +1,21 @@
 # Compass M30 rollover trial
 
+## Operational trial V2
+
+The supervisor now has a tested authority check for an isolated trial. Its
+protected document binds the candidate digest, the exact public depth and
+market candle streams, 500 ms depth, and a validity window of at most one hour.
+The supervisor pins the first verified document and stops on removal,
+replacement or expiry, including while the child is silent.
+
+This source change does not provision a V2 scope or activate it on any
+released operator entry. The installed Sentinel package does not export a
+protected, minimal prior-state seed for a second store. The installed
+dashboard read model is not a state transplant. A trial comparing accumulated
+state requires matching prior state in both isolated stores and an installed
+or separately served panel connected to that same trial. The current V1
+package and its stage remain valid historical artifacts.
+
 ## Wide M30 successor
 
 Build against the immutable `cb8a0a857098aba17ebe5e87f348b265ba0f2794ced96ea13ae734858b1f78cd`

@@ -8,6 +8,7 @@ bash -n out/apply.sh
 /usr/bin/python3 -IB test_transaction.py "$base"
 cd ../..
 /usr/bin/python3 -IB releases/m30-shadow/test_supervisor.py
+/usr/bin/python3 -IB releases/m30-shadow/test_trial_v2_authority.py
 /usr/bin/python3 -IB releases/m30-shadow/test_measurement.py
 /usr/bin/python3 -IB releases/m30-shadow/test_meter_supervisor.py
 /usr/bin/python3 -IB releases/m30-shadow/test_wide_entry.py
