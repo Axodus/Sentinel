@@ -2,15 +2,13 @@
 
 **Review candidate.** The installed Sentinel remains the source of the M30
 observation. This app is a separate, read-only presentation. Compass and the
-local controls are outside this public projection. Migration of these source
-files did not change an existing project or domain.
+local controls are outside this public projection.
 
 ## Verified app root
 
 | Vercel setting | Value |
 | --- | --- |
-| Source repository | Axodus/Sentinel |
-| Vercel project | Confirm the authorized project binding before deployment. |
+| Project | axodus/trading |
 | Root Directory | `apps/sentinel-web` |
 | Framework | Other |
 | Node.js | 22.x |
