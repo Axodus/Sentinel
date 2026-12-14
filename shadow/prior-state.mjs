@@ -50,7 +50,10 @@ export function projectPriorState(state,target) {
   return {base,sha256:digest(base)};
 }
 
-export async function seedDisposableStore(store, input, target) {
+export async function seedDisposableStore(store, input, target,
+  source = 'SIMULATED_PUBLIC_REST') {
+  if(!['SIMULATED_PUBLIC_REST','BINANCE_USDM_PUBLIC_REST'].includes(source))
+    throw Error('PRIOR_STATE_SOURCE_INVALID');
   const {base,sha256}=input;
   if(base?.schema!=='SENTINEL_PRE_CLOSE_V1'||base.priorCloseAt!==iso(target-M30)||digest(base)!==sha256)
     throw Error('PRIOR_STATE_DIGEST_MISMATCH');
@@ -63,7 +66,7 @@ export async function seedDisposableStore(store, input, target) {
   if(roundtrip.sha256!==sha256)throw Error('PRIOR_STATE_SCHEMA_MISMATCH');
   await store.cycle(async state=>{
     if(state.cursor!==0||state.profiles.M30.lastRound)throw Error('PRIOR_STATE_STORE_NOT_EMPTY');
-    return {changed:true,state:{...state,source:'SIMULATED_PUBLIC_REST',
+    return {changed:true,state:{...state,source,
       cursor:base.cursor,profiles:{M30:profile}}};
   });
 }

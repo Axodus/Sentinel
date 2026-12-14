@@ -29,7 +29,9 @@ export function serveMeterPipe({input,output,broker,authorize}){
       !Number.isSafeInteger(req.timeoutMs)||req.timeoutMs<1||req.timeoutMs>5000)throw Error();
    if(!['/fapi/v1/exchangeInfo','/fapi/v1/ticker/24hr'].includes(req.path)&&! /^[A-Z0-9]{2,20}USDT$/.test(req.query.symbol))throw Error();
    if(req.path==='/fapi/v1/depth'&&Number(req.query.limit)!==20)throw Error();
-   if(req.path==='/fapi/v1/klines'&&(!/^\d{13}$/.test(String(req.query.endTime))||req.query.interval!=='30m'||!Number.isSafeInteger(Number(req.query.limit))||Number(req.query.limit)<1||Number(req.query.limit)>50))throw Error();
+   if(req.path==='/fapi/v1/klines'&&(!/^\d{13}$/.test(String(req.query.endTime))||
+      !['30m','5m'].includes(req.query.interval)||!Number.isSafeInteger(Number(req.query.limit))||
+      Number(req.query.limit)<1||Number(req.query.limit)>50))throw Error();
    await authorize();const response=await broker.get(req.path,req.query,req.timeoutMs);
    const body=await response.json();if(Buffer.byteLength(JSON.stringify(body))>1_000_000)throw Error();
    const headers={};for(const key of ['x-mbx-used-weight-1m','retry-after']){const value=response.headers?.get?.(key);if(value!==undefined&&value!==null)headers[key]=String(value).slice(0,32);}

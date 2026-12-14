@@ -9,8 +9,10 @@ const empty = (symbol, side, reason) => ({ symbol, side, state:'UNKNOWN', reason
 
 // The transport receives only stream identifiers. There is no network implementation here.
 export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, publish = () => {},
-  mode = 'SYNTHETIC_SHADOW' }) {
+  mode = 'SYNTHETIC_SHADOW', brokeredGet = null }) {
   if(!['SYNTHETIC_SHADOW','LIVE_DEV_PUBLIC'].includes(mode))throw Error('SHADOW_MODE_INVALID');
+  if(brokeredGet && (mode!=='LIVE_DEV_PUBLIC'||typeof brokeredGet!=='function'))
+    throw Error('SHADOW_BROKER_INVALID');
   const series = new Map(), jobs = new Map(), decisions = new Map();
   let members = new Map(), tracked = new Set(), generation = 0, connection = 0, session, snapshot, binding;
   let connected = false, request, repairJob, restStatus = 'IDLE', cursor = 0, revision = 0;
@@ -149,7 +151,7 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
       if (!series.has(symbol)) {
         const [m5,m30] = await Promise.all([M5,M30].map(step=>cache.load(symbol,step)));
         if (generation !== token) return;
-        series.set(symbol,{m5,m30,pending:new Map()});
+        series.set(symbol,{m5,m30,pending:new Map(),bootstrap:{}});
       }
       const entry = series.get(symbol);
       const last = entry.m30.at(-1);
@@ -190,28 +192,39 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
         if (step === M5 && s.pending.size) target = Math.min(...s.pending.keys()) - step;
         else if (step === M5 && last && connected && clock()-target < 5000) continue;
         if (last >= target) continue;
-        const limit = last ? Math.min(96,(target-last)/step) : 96;
+        const cold=!last;
+        if(cold && s.bootstrap[key]?.target!==target)delete s.bootstrap[key];
+        const firstPage=cold&&!s.bootstrap[key];
+        const limit=cold?(firstPage?50:46):Math.min(50,(target-last)/step);
+        const pageTarget=cold&&firstPage?target-46*step:target;
         const controller = new AbortController();
         request = controller;
         try {
-          await meter.reserve('COMPASS',1);
+          if(!brokeredGet)await meter.reserve('COMPASS',1);
           if (token !== generation || priority() || controller.signal.aborted || !eligible()) return;
           if (end(s[key]) !== last || cutoff(clock(),step) < target) continue;
           count++;
-          const response = await rest.get('/fapi/v1/klines',{symbol,interval,limit:String(limit),
-            endTime:String(target-1)},5000,controller.signal);
-          await meter.observe(response);
+          const query={symbol,interval,limit:String(limit),endTime:String(pageTarget-1)};
+          const response = brokeredGet
+            ? await brokeredGet('/fapi/v1/klines',query,5000,controller.signal)
+            : await rest.get('/fapi/v1/klines',query,5000,controller.signal);
+          if(!brokeredGet)await meter.observe(response);
           if ([418,429].includes(response.status)) { restStatus = 'BACKOFF'; return; }
           check(response.status === 200);
           const data = await response.json(), now = clock();
           check(Array.isArray(data) && data.length === limit);
           const bars = data.map((row,j) => {
             const bar = fromKline(row,step,now);
-            check(Date.parse(bar.closeAt) === target-(limit-1-j)*step);
+            check(Date.parse(bar.closeAt) === pageTarget-(limit-1-j)*step);
             return bar;
           });
           if (token !== generation || priority() || controller.signal.aborted || !eligible()) return;
-          await enqueue(symbol,() => merge(symbol,step,bars,token));
+          if(cold&&firstPage)s.bootstrap[key]={target,rows:bars};
+          else {
+            const window=cold?[...s.bootstrap[key].rows,...bars]:bars;
+            if(cold){check(window.length===96);delete s.bootstrap[key];}
+            await enqueue(symbol,() => merge(symbol,step,window,token));
+          }
           restStatus = 'RECONCILED';
         } catch(error) {
           restStatus = controller.signal.aborted ? 'SENTINEL_PRIORITY' :

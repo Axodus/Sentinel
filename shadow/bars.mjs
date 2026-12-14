@@ -60,7 +60,8 @@ export function windowOK(rows, step, now) {
 }
 
 // Only synthetic shadow data. Never point this directory at an installed store.
-export async function barCache(directory, clock) {
+export async function barCache(directory, clock, source = 'SYNTHETIC_SHADOW') {
+  check(['SYNTHETIC_SHADOW','LIVE_PUBLIC_SHADOW'].includes(source));
   const info = await lstat(directory);
   check(info.isDirectory() && await realpath(directory) === directory &&
     info.uid === process.getuid() && (info.mode & 0o777) === 0o700);
@@ -76,7 +77,7 @@ export async function barCache(directory, clock) {
           const s = await fd.stat();
           check(s.isFile() && s.size <= 150000 && s.nlink === 1 && s.uid === process.getuid() && (s.mode & 0o777) === 0o600);
           const {data,sha} = JSON.parse(await fd.readFile('utf8'));
-          check(data.version === 1 && data.source === 'SYNTHETIC_SHADOW' && data.symbol === symbol &&
+          check(data.version === 1 && data.source === source && data.symbol === symbol &&
             data.step === step && digest(data) === sha);
           return windowOK(data.rows,step,clock());
         } finally { await fd.close(); }
@@ -85,7 +86,7 @@ export async function barCache(directory, clock) {
     async save(symbol,step,rows) {
       windowOK(rows,step,clock());
       const file = path(symbol,step), temp = file+'.'+randomUUID();
-      const data = {version:1, source:'SYNTHETIC_SHADOW', symbol, step, rows};
+      const data = {version:1, source, symbol, step, rows};
       const fd = await open(temp,'wx',0o600);
       try { await fd.writeFile(JSON.stringify({data,sha:digest(data)})); await fd.sync(); }
       finally { await fd.close(); }
