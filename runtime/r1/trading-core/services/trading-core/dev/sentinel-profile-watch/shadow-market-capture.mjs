@@ -32,7 +32,7 @@ function project(kind, body, closeAt) {
   if (!body || !['bids','asks'].every(side => Array.isArray(body[side]) &&
       body[side].length <= 20 && body[side].every(level))) return null;
   const depth = Object.fromEntries(['bids','asks'].map(side => [side, body[side].map(row => row.slice(0, 2))]));
-  for (const key of ['E', 'T']) {
+  for (const key of ['E', 'T', 'lastUpdateId']) {
     if (Object.hasOwn(body, key)) {
       if (!Number.isSafeInteger(body[key])) return null;
       depth[key] = body[key];

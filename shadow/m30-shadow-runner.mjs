@@ -3,7 +3,7 @@ import {createM30ShadowProducer} from './m30-shadow-producer.mjs';
 import {publicRequestWeight} from '../runtime/r1/trading-core/services/trading-core/compass/shared-public-meter.mjs';
 import {verifyShadowScope} from './m30-shadow-scope.mjs';
 const endpoints=new Set(['/fapi/v1/exchangeInfo','/fapi/v1/ticker/24hr','/fapi/v1/depth','/fapi/v1/klines']);
-export function createShadowRunner({directory,transport,meter=null,meterChannel=null,authorize,readScope,readTicker,readMarket=null,packageSha256,isSentinelActive,clock=Date.now,pace}){
+export function createShadowRunner({directory,transport,meter=null,meterChannel=null,authorize,readScope,readTicker,readMarket=null,readDepth=null,packageSha256,isSentinelActive,clock=Date.now,pace}){
  const budget=meterChannel??meter;
  if(typeof authorize!=='function'||typeof readScope!=='function'||typeof readTicker!=='function'||typeof isSentinelActive!=='function'||
    (meterChannel?typeof budget?.get!=='function':(!budget?.reserve||!budget?.observe))||!transport?.get)throw Error('SHADOW_GATEWAY_CONFIG_INVALID');
@@ -19,6 +19,16 @@ export function createShadowRunner({directory,transport,meter=null,meterChannel=
    if(ticker?.closeAt!==targetCloseAt||!Array.isArray(ticker.rows))throw Error('TICKER_HANDOFF_UNAVAILABLE');
    await check('dispatch');
    return {status:200,json:async()=>structuredClone(ticker.rows)};
+  }
+  if(readDepth && path==='/fapi/v1/depth'){
+   const close=Date.parse(targetCloseAt);
+   const data=await readDepth(query.symbol,close,signal);
+   if(signal?.aborted||!Number.isSafeInteger(data?.T)||!Number.isSafeInteger(data?.receivedAt)||
+      data.T<close||data.receivedAt<close||data.receivedAt>clock()||
+      data.bids?.length!==20||data.asks?.length!==20)throw Error('SHADOW_DEPTH_NOT_CURRENT');
+   await check('dispatch');
+   if(signal?.aborted)throw Error('SHADOW_PREEMPTED');
+   return {status:200,json:async()=>structuredClone(data)};
   }
   if(readMarket && (path==='/fapi/v1/exchangeInfo'||path==='/fapi/v1/depth')){
    const kind=path.endsWith('/depth')?'depth':'exchangeInfo';

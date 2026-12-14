@@ -7,6 +7,7 @@ import {createShadowMarketCapture} from '../runtime/r1/trading-core/services/tra
 import {startProfileWatchServer} from '../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/server.mjs';
 import {createM30ShadowProducer} from '../shadow/m30-shadow-producer.mjs';
 import {createShadowRunner} from '../shadow/m30-shadow-runner.mjs';
+import {createDepthBook} from '../shadow/ws-depth.mjs';
 import {marketHandoffReader} from '../shadow/market-handoff-client.mjs';
 import {M30, iso} from '../shadow/bars.mjs';
 
@@ -17,7 +18,12 @@ test('live service read path feeds the wide producer before baseline publication
   let at = target + 50, authorized = true, baselineDone = false;
   const clock = () => at;
   const capture = createShadowMarketCapture(clock);
-  const upstreamCalls = [];
+  const upstreamCalls = [], depthReads = new Map();
+  const depthSnapshot={lastUpdateId:10,bids:Array.from({length:20},(_,i)=>[String(100-i),'1000']),
+    asks:Array.from({length:20},(_,i)=>[String(100.01+i),'1000'])};
+  const books=new Map(symbols.map(symbol=>[symbol,createDepthBook({symbol,clock})]));
+  const sessions=new Map(symbols.map(symbol=>[symbol,books.get(symbol).open()]));
+  for(const symbol of symbols)assert.equal(books.get(symbol).bootstrap(sessions.get(symbol),depthSnapshot),true);
   const candle = end => {
     const n = 12 + (end-target)/M30, c = 100+n*.5, q = 100000*1.12**n;
     return [end-M30,String(c-.4),String(c+.02),String(c-.42),String(c),'1000',
@@ -36,7 +42,12 @@ test('live service read path feeds the wide producer before baseline publication
       symbol,baseAsset:symbol.slice(0,-4),quoteAsset:'USDT',status:'TRADING',contractType:'PERPETUAL',
     }))};
     else if (path.endsWith('/24hr')) body = tickers;
-    else if (path.endsWith('/depth')) body = {E:at,bids:[['100','1000']],asks:[['100.01','1000']]};
+    else if (path.endsWith('/depth')) {
+      body={...depthSnapshot,E:at,T:at};
+      const symbol=query.symbol;
+      assert.equal(books.get(symbol).receive(sessions.get(symbol),JSON.stringify({e:'depthUpdate',
+        s:symbol,E:at,T:at,U:10,u:10,pu:9,b:[],a:[]})),true);
+    }
     else if (path.endsWith('/klines')) body = Array.from({length:12},(_,i)=>candle(target-(11-i)*M30));
     else assert.fail(path);
     return {status:200,json:async()=>{at+=10;return body;}};
@@ -92,7 +103,9 @@ test('live service read path feeds the wide producer before baseline publication
       readScope:async()=>({version:'M30_SHADOW_PUBLIC_V1',enabled:authorized,packageSha256:'a'.repeat(64),
         notBefore:target,expiresAt:target+60_000,host:'fapi.binance.com',maxRequests:2002,
         endpoints:['/fapi/v1/exchangeInfo','/fapi/v1/ticker/24hr','/fapi/v1/depth','/fapi/v1/klines']}),
-      readMarket:market,readTicker:async()=>{tickerReads++;return {closeAt:iso(target),rows:tickers};}});
+      readMarket:async request=>{assert.notEqual(request.kind,'depth');return market(request);},
+      readDepth:(symbol,close)=>{depthReads.set(symbol,1+(depthReads.get(symbol)??0));return books.get(symbol).read(close);},
+      readTicker:async()=>{tickerReads++;return {closeAt:iso(target),rows:tickers};}});
     const runner = makeRunner('shadow'), gap = makeRunner('gap');
     for(const symbol of symbols){
       assert.equal(runner.seed(historyBySymbol.get(symbol)),true);
@@ -117,6 +130,8 @@ test('live service read path feeds the wide producer before baseline publication
     const reference = await ongoing;
     const rows = snapshot => snapshot.state.rows.map(({symbol,state,reasons})=>({symbol,state,reasons}));
     assert.deepEqual(rows(shadow),rows(reference));
+    assert.equal(depthReads.size,517);
+    assert.ok([...depthReads.values()].every(count=>count===1));
     assert.equal(rows(shadow).length,symbols.length);
     authorized=false;
     await assert.rejects(read('depth',symbols[0]),/UNAVAILABLE/);
