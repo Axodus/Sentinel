@@ -103,7 +103,7 @@ export function createDepthBook({symbol, clock = Date.now, maxAgeMs = 60_000, ma
 
 // Partial depth is accepted only as a complete replacement of both top-20
 // sides. A diff update, sparse side or crossed book cannot hydrate this cache.
-export function createPartialDepth({symbols, intervalMs, clock=Date.now, maxAgeMs=60_000}) {
+export function createPartialDepth({symbols, intervalMs=500, clock=Date.now, maxAgeMs=60_000}) {
   if(![100,500].includes(intervalMs)||!Array.isArray(symbols)||!symbols.length||
      symbols.length>1000||new Set(symbols).size!==symbols.length||!symbols.every(m30SymbolOK)||
      !id(maxAgeMs)||maxAgeMs>60_000)throw Error('PARTIAL_DEPTH_CONFIG_INVALID');

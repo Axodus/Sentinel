@@ -46,7 +46,7 @@ ordering and verifies that subscriptions do not start a scan.
 
 ## Partial depth pilot replay
 
-The partial-depth adapter checks each frame as a full replacement of both
+The partial-depth adapter defaults to 500 ms. The 100 ms cadence is available by explicit configuration. It checks each frame as a full replacement of both
 top-20 sides. It rejects sparse frames, crossed books, invalid decimal
 levels, old session callbacks and stale snapshots. The diff adapter
 remains available for cases that require sequence reconstruction.
@@ -66,3 +66,20 @@ stream. The baseline uses the same candle series, books and prior close.
 The 517-symbol depth load reports decoded JSON bytes, process CPU and
 sampled RSS. Those measurements exclude TLS, exchange traffic and browser
 rendering.
+
+
+## IdeaPad authorization preflight
+
+The installed stage reviewed for this preflight is package `64ec780c…`.
+Its scope uses the closed V1 schema and binds the REST endpoint list to the
+package. The sealed observer connects to `/market/stream`. Even an unexpired
+V1 scope does not describe the added `/public/stream` depth20 destination.
+An integrated trial needs explicit approval for both public stream paths,
+the package being exercised, and a validity window of at most one hour.
+
+`python3 -IB releases/m30-shadow/scope-status.py` checks the installed
+binding and V1 scope without writing files or calling the network.
+Only an identity already allowed to read the protected file can see the
+validity and expiry fields. The ordinary checkout user gets a sanitized
+refusal. Fixture checks are available through
+`python3 -IB releases/m30-shadow/test_scope_status.py`.

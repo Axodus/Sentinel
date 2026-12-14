@@ -79,7 +79,8 @@ test('partial depth accepts each cadence as a full replacement and rejects spars
   let now=target+100;
   const snapshot=seed();
   for(const intervalMs of [100,500]){
-    const partial=createPartialDepth({symbols:[symbol],intervalMs,clock:()=>now});
+    const partial=createPartialDepth({symbols:[symbol],...(intervalMs===100?{intervalMs}:{}),clock:()=>now});
+    assert.deepEqual(partial.streams,[`fixusdt@depth20@${intervalMs}ms`]);
     const token=partial.open();
     const frame=(u,patch={})=>JSON.stringify({stream:`fixusdt@depth20@${intervalMs}ms`,
       data:{s:symbol,e:'depthUpdate',E:now,T:now,U:u,u,pu:u-1,
