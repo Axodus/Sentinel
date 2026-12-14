@@ -32,3 +32,13 @@ store and writes only the small projection to stdout. It has not been run on
 the protected host state. Its fixture covers wrong binding, wrong cutoff, and
 unsafe directory permissions. It does not install an API or export receipt or
 lock contents.
+
+`trial-entry.py` now stages and verifies the rehearsal archive in a temporary
+protected directory, checks the exact V2 scope and package digest, and invokes
+the one-shot projection as `ax-sentinel` inside a network namespace. It carries
+the projection only through captured stdout, rechecks scope before returning,
+and deletes the stage on success or failure. Its status is deliberately
+`PROJECTION_PREFLIGHT_PASS`: the archive still contains no continuous live
+M30/M5 executable for the V2 supervisor. It is therefore not an operational
+trial command. The actual host has no V2 scope at this path. A one-hour trial
+and a host installation block cannot be issued from this archive.
