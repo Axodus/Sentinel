@@ -66,7 +66,7 @@ export async function barCache(directory, clock, source = 'SYNTHETIC_SHADOW') {
   check(info.isDirectory() && await realpath(directory) === directory &&
     info.uid === process.getuid() && (info.mode & 0o777) === 0o700);
   const path = (symbol,step) => {
-    check(symbolOK(symbol) && [M5,M30].includes(step));
+    check(m30SymbolOK(symbol) && [M5,M30].includes(step));
     return join(directory, symbol+'-'+step+'.json');
   };
   return {

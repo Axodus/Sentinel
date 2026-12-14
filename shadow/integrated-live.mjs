@@ -2,31 +2,52 @@
 // this module never opens an unmetered HTTP route or reads a private journal.
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
-import {M5,M30,cutoff,iso,barCache,windowOK,finalFrame,symbolOK} from './bars.mjs';
+import {M5,M30,cutoff,iso,barCache,windowOK,finalFrame,m30SymbolOK} from './bars.mjs';
 import {createM30ShadowProducer} from './m30-shadow-producer.mjs';
 import {shadow} from './engine.mjs';
 import {dashboard} from './server.mjs';
 import {webSocketTransport} from './websocket.mjs';
 import {createPartialDepth} from './ws-depth.mjs';
 import {seedDisposableStore} from './prior-state.mjs';
+import {snapshotKey} from './m30-evidence.mjs';
 import {ProfileWatchStore} from '../runtime/r1/trading-core/services/trading-core/dev/sentinel-profile-watch/profile-watch.mjs';
 
-const STREAM_HOST='wss://fstream.binance.com/stream?streams=';
+const MARKET_STREAM='wss://fstream.binance.com/market/stream?streams=';
+const PUBLIC_STREAM='wss://fstream.binance.com/public/stream?streams=';
+const SHARD_SIZE=400;
 const ENDPOINTS=new Set(['/fapi/v1/exchangeInfo','/fapi/v1/ticker/24hr',
   '/fapi/v1/depth','/fapi/v1/klines']);
 export function fixedPublicSocket(streams) {
-  if(!Array.isArray(streams)||!streams.length||streams.length>1000||
-    streams.some(s=>!/^[a-z0-9]{2,20}usdt@kline_(?:5m|30m)$/.test(s)))
+  if(!Array.isArray(streams)||!streams.length||streams.length>SHARD_SIZE||
+    streams.some(s=>!/^[a-z0-9]{1,20}usdt@kline_(?:5m|30m)$/.test(s)))
     throw Error('SHADOW_STREAM_SCOPE_INVALID');
   if(typeof globalThis.WebSocket!=='function')throw Error('SHADOW_WEBSOCKET_UNAVAILABLE');
-  return new WebSocket(STREAM_HOST+streams.join('/'));
+  return new WebSocket(MARKET_STREAM+streams.join('/'));
 }
 export function fixedDepthSocket(streams) {
-  if(!Array.isArray(streams)||!streams.length||streams.length>500||
-    streams.some(s=>!/^[a-z0-9]{2,20}usdt@depth20@500ms$/.test(s)))
+  if(!Array.isArray(streams)||!streams.length||streams.length>SHARD_SIZE||
+    streams.some(s=>!/^[a-z0-9]{1,20}usdt@depth20@500ms$/.test(s)))
     throw Error('SHADOW_DEPTH_SCOPE_INVALID');
   if(typeof globalThis.WebSocket!=='function')throw Error('SHADOW_WEBSOCKET_UNAVAILABLE');
-  return new WebSocket(STREAM_HOST+streams.join('/'));
+  return new WebSocket(PUBLIC_STREAM+streams.join('/'));
+}
+
+export function shardedSocketTransport(openSocket) {
+  return {connect(streams,handlers){
+    if(!Array.isArray(streams)||!streams.length||streams.length>2000||
+       new Set(streams).size!==streams.length)throw Error('SHADOW_STREAM_SCOPE_INVALID');
+    const links=[],count=Math.ceil(streams.length/SHARD_SIZE);
+    let opened=0,closed=false;
+    for(let i=0;i<streams.length;i+=SHARD_SIZE){
+      const link=webSocketTransport(openSocket).connect(streams.slice(i,i+SHARD_SIZE),{
+        open(){if(!closed&&++opened===count)handlers.open();},
+        close(){if(!closed){opened=Math.max(0,opened-1);handlers.close();}},
+        message(raw){if(!closed&&opened===count)return handlers.message(raw);}
+      });
+      links.push(link);
+    }
+    return {close(){closed=true;links.forEach(link=>link.close());}};
+  }};
 }
 
 export async function createIntegratedLive({directory,clock=Date.now,authority,transport,
@@ -60,11 +81,12 @@ export async function createIntegratedLive({directory,clock=Date.now,authority,t
       return brokerGet(path,query,timeout,signal);}
   },admit:admitted,clock,pace,requireWebSocketFinal:true,sourceLabel:'BINANCE_USDM_PUBLIC_REST'});
   let app,server,session,depth,depthToken,closed=false,runJob=null,lastClose=0,revision=0,expiryTimer;
-  const m5Windows=new Map(),m5Jobs=new Map(),receivedM30=new Map(),m5Errors=new Set();
+  const m5Windows=new Map(),m5Jobs=new Map(),m30Windows=new Map(),m30Jobs=new Map(),
+    receivedM30=new Map(),cacheErrors=new Set();
   const state=()=>({...(app?.view()??{status:'UNKNOWN',results:[]}),
     sentinel:session?.sentinel??null,depth:session?.depthStatus??'UNAVAILABLE',revision});
   const publish=()=>{revision++;server?.publish(state());};
-  const socket=webSocketTransport(openSocket);
+  const socket=shardedSocketTransport(openSocket);
   app=shadow({clock,socket,cache,priority,mode:'LIVE_DEV_PUBLIC',evaluate,
     // Every REST repair goes through the same scoped broker and authority.
     brokeredGet:brokerGet,
@@ -72,7 +94,7 @@ export async function createIntegratedLive({directory,clock=Date.now,authority,t
   server=await dashboard(state,port);
   const stop=async()=>{
     if(closed)return;closed=true;clearTimeout(expiryTimer);
-    session?.link?.close();session?.depthLink?.close();depth?.close(depthToken);
+    session?.link?.close();session?.depthLinks?.forEach(link=>link.close());depth?.close(depthToken);
     await runJob?.catch(()=>{});await app.close();await server.close();
   };
   expiryTimer=setTimeout(()=>void stop().catch(()=>{}),durationMs);
@@ -81,8 +103,8 @@ export async function createIntegratedLive({directory,clock=Date.now,authority,t
     await admitted();
     if(session)throw Error('SHADOW_SESSION_ALREADY_STARTED');
     const close=Date.parse(closeAt);
-    if(!Array.isArray(symbols)||!symbols.length||symbols.length>500||
-      new Set(symbols).size!==symbols.length||!symbols.every(symbolOK)||
+    if(!Array.isArray(symbols)||!symbols.length||symbols.length>1000||
+      new Set(symbols).size!==symbols.length||!symbols.every(m30SymbolOK)||
       !Number.isSafeInteger(close)||close%M30||close!==cutoff(clock(),M30))
       throw Error('SHADOW_UNIVERSE_INVALID');
     // A complete historical window is mandatory. Its arrival time is supplied
@@ -95,6 +117,7 @@ export async function createIntegratedLive({directory,clock=Date.now,authority,t
         throw Error('SHADOW_HISTORY_NOT_CURRENT');
       await cache.save(symbol,step,rows);
       if(step===M5)m5Windows.set(symbol,rows);
+      if(step===M30)m30Windows.set(symbol,rows);
       if(step===M30 && !producer.seed({symbol,closeAt,receivedAt:rows.at(-1).availableAt,
         data:rows.slice(-12).map(bar=>[Date.parse(bar.closeAt)-M30,String(bar.open),String(bar.high),
           String(bar.low),String(bar.close),String(bar.baseVolume),Date.parse(bar.closeAt)-1,
@@ -104,12 +127,15 @@ export async function createIntegratedLive({directory,clock=Date.now,authority,t
     if(priorState)await seedDisposableStore(new ProfileWatchStore(join(directory,'sentinel')),
       priorState,close+M30,'BINANCE_USDM_PUBLIC_REST');
     depth=createPartialDepth({symbols,clock,intervalMs:500});depthToken=depth.open();
-    session={symbols:new Set(symbols),sentinel:null,depthStatus:'WARMING'};
-    session.depthLink=openDepthSocket(depth.streams);
-    session.depthLink.onmessage=event=>{if(!closed){
-      const ok=depth.receive(depthToken,event.data);
-      session.depthStatus=ok?'RECEIVED':'INCOMPLETE';publish();}};
-    session.depthLink.onclose=()=>{session.depthStatus='DISCONNECTED';publish();};
+    session={symbols:new Set(symbols),sentinel:null,depthStatus:'WARMING',depthLinks:[]};
+    for(let i=0;i<depth.streams.length;i+=SHARD_SIZE){
+      const link=openDepthSocket(depth.streams.slice(i,i+SHARD_SIZE));
+      link.onmessage=event=>{if(!closed){
+        const ok=depth.receive(depthToken,event.data);
+        session.depthStatus=ok?'RECEIVED':'INCOMPLETE';publish();}};
+      link.onclose=()=>{session.depthStatus='DISCONNECTED';publish();};
+      session.depthLinks.push(link);
+    }
     const streams=[...symbols.flatMap(s=>[s.toLowerCase()+'@kline_30m',s.toLowerCase()+'@kline_5m'])];
     session.link=socket.connect(streams,{open(){publish();},close(){publish();},message(raw){
       if(closed)return;
@@ -125,13 +151,21 @@ export async function createIntegratedLive({directory,clock=Date.now,authority,t
           const updated=[...previous.slice(1),frame.bar];
           m5Windows.set(frame.symbol,updated);
           const job=(m5Jobs.get(frame.symbol)??Promise.resolve()).then(()=>cache.save(frame.symbol,M5,updated));
-          m5Jobs.set(frame.symbol,job.catch(()=>{m5Errors.add(frame.symbol);
+          m5Jobs.set(frame.symbol,job.catch(()=>{cacheErrors.add(frame.symbol);
             session.depthStatus='EVIDENCE_ERROR';publish();}));
         }
         return;
       }
       if(end<=lastClose||end!==cutoff(clock(),M30))return;
       if(producer.receive(raw)){
+        const previous=m30Windows.get(frame.symbol);
+        if(previous?.length===96 && end===Date.parse(previous.at(-1).closeAt)+M30){
+          const updated=[...previous.slice(1),frame.bar];
+          m30Windows.set(frame.symbol,updated);
+          const job=(m30Jobs.get(frame.symbol)??Promise.resolve()).then(()=>cache.save(frame.symbol,M30,updated));
+          m30Jobs.set(frame.symbol,job.catch(()=>{cacheErrors.add(frame.symbol);
+            session.depthStatus='EVIDENCE_ERROR';publish();}));
+        }
         if(!receivedM30.has(end))receivedM30.set(end,new Set());
         receivedM30.get(end).add(frame.symbol);
         if(receivedM30.get(end).size===session.symbols.size)
@@ -147,10 +181,12 @@ export async function createIntegratedLive({directory,clock=Date.now,authority,t
       await admitted();
       if(closed||close<=lastClose||close!==cutoff(clock(),M30))return null;
       for(const symbol of session.symbols)depth.read(symbol,close);
-      await Promise.all(m5Jobs.values());
-      if(m5Errors.size)throw Error('SHADOW_M5_CACHE_UNAVAILABLE');
+      await Promise.all([...m5Jobs.values(),...m30Jobs.values()]);
+      if(cacheErrors.size)throw Error('SHADOW_CACHE_UNAVAILABLE');
       if([...session.symbols].some(symbol=>Date.parse(m5Windows.get(symbol)?.at(-1)?.closeAt)!==close))
         throw Error('SHADOW_M5_WARMUP_INCOMPLETE');
+      if([...session.symbols].some(symbol=>Date.parse(m30Windows.get(symbol)?.at(-1)?.closeAt)!==close))
+        throw Error('SHADOW_M30_WINDOW_INCOMPLETE');
       // No current ticker, exchange metadata or depth means no publication.
       // The transport must enforce typed endpoints and the shared meter.
       const snapshot=await producer.run(close);
@@ -165,7 +201,8 @@ export async function createIntegratedLive({directory,clock=Date.now,authority,t
       lastClose=close;
       for(const at of receivedM30.keys())if(at<=close)receivedM30.delete(at);
       session.sentinel={closeAt:iso(close),snapshotAt:snapshot.finishedAt,
-        fingerprint:snapshot.roundProof.digest,evaluated:r.evaluatedCount};
+        fingerprint:snapshotKey(current),roundDigest:snapshot.roundProof.digest,
+        evaluated:r.evaluatedCount};
       await app.update(current);
       publish();
       return session.sentinel;

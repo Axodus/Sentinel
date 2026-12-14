@@ -4,7 +4,7 @@ export function webSocketTransport(openSocket,{schedule=setTimeout,cancel=clearT
   return {connect(streams,handlers) {
     const names=Object.freeze([...streams]);
     if (!names.length || names.length>1000 || new Set(names).size!==names.length ||
-      names.some(name=>!/^[a-z0-9]{2,20}usdt@kline_(?:5m|30m)$/.test(name))) throw Error('INVALID_M5_STREAM');
+      names.some(name=>!/^[a-z0-9]{1,20}usdt@kline_(?:5m|30m)$/.test(name))) throw Error('INVALID_M5_STREAM');
     let current, timer, closed=false, attempts=0;
     function retry() {
       if (closed || timer) return;

@@ -1,4 +1,4 @@
-import { M5, M30, cutoff, fromKline, finalFrame, iso, symbolOK, check } from './bars.mjs';
+import { M5, M30, cutoff, fromKline, finalFrame, iso, m30SymbolOK, check } from './bars.mjs';
 import { acceptM30, snapshotKey } from './m30-evidence.mjs';
 import { watchEvidence } from './watch-evidence.mjs';
 import { projectCompass } from '../releases/compass-hot-v03/overlay/bridge.mjs';
@@ -141,9 +141,9 @@ export function shadow({ clock, socket, rest, meter, priority, cache, evaluate, 
     }
     snapshot = structuredClone(state);
     binding = snapshotKey(snapshot);
-    members = new Map(snapshot.rows.filter(x => x?.state === 'ELIGIBLE' && !x.skipped && symbolOK(x.symbol) &&
+    members = new Map(snapshot.rows.filter(x => x?.state === 'ELIGIBLE' && !x.skipped && m30SymbolOK(x.symbol) &&
       x.lastObservedAt === r.closeAt && ['LONG','SHORT'].includes(x.direction)).map(x=>[x.symbol,x.direction]));
-    tracked = new Set(snapshot.rows.filter(x => ['ELIGIBLE','WATCH'].includes(x?.state) && !x.skipped && symbolOK(x.symbol) && x.lastObservedAt === r.closeAt).map(x=>x.symbol));
+    tracked = new Set(snapshot.rows.filter(x => ['ELIGIBLE','WATCH'].includes(x?.state) && !x.skipped && m30SymbolOK(x.symbol) && x.lastObservedAt === r.closeAt).map(x=>x.symbol));
     for (const symbol of series.keys()) if (!tracked.has(symbol)) series.delete(symbol);
     emit();
     await Promise.all([...tracked].map(symbol => enqueue(symbol,async () => {

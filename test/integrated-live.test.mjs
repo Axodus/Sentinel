@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createIntegratedLive,fixedPublicSocket} from '../shadow/integrated-live.mjs';
+import {createIntegratedLive,fixedPublicSocket,fixedDepthSocket,shardedSocketTransport} from '../shadow/integrated-live.mjs';
 import {M5,M30,fromKline,iso} from '../shadow/bars.mjs';
 import {row,target} from '../shadow/playback.mjs';
 
@@ -67,6 +67,29 @@ test('missing authority and invalid stream fail closed',async()=>{
  try{await assert.rejects(createIntegratedLive({directory:root,authority:async()=>false,
    transport:{get(){}},loadWindow(){},evaluate(){}}),/SHADOW_AUTHORITY_UNAVAILABLE/);}
  finally{await rm(root,{recursive:true,force:true});}
+});
+test('517 symbols retain every M30 and M5 subscription across bounded shards',async()=>{
+ const streams=Array.from({length:517},(_,i)=>'fix'+String(i).padStart(3,'0')+'usdt')
+   .flatMap(symbol=>[symbol+'@kline_30m',symbol+'@kline_5m']);
+ const groups=[];let opens=0;
+ const link=shardedSocketTransport(names=>{groups.push(names);const socket={close(){}};
+   queueMicrotask(()=>socket.onopen?.());return socket;}).connect(streams,{open(){opens++;},close(){},message(){}});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(opens,1);
+ assert.ok(groups.every(group=>group.length<=400));
+ assert.deepEqual(groups.flat(),streams);
+ link.close();
+});
+test('fixed WebSocket routes separate market candles and public depth',()=>{
+ const original=globalThis.WebSocket,urls=[];
+ globalThis.WebSocket=class {constructor(url){urls.push(url);}};
+ try{
+  fixedPublicSocket(['fix01usdt@kline_30m','fix01usdt@kline_5m']);
+  fixedDepthSocket(['fix01usdt@depth20@500ms']);
+  assert.deepEqual(urls,[
+    'wss://fstream.binance.com/market/stream?streams=fix01usdt@kline_30m/fix01usdt@kline_5m',
+    'wss://fstream.binance.com/public/stream?streams=fix01usdt@depth20@500ms']);
+ }finally{globalThis.WebSocket=original;}
 });
 
 test('incomplete closed history refuses start before market dispatch',async()=>{
