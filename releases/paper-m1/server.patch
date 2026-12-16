@@ -1,0 +1,36 @@
+--- a
++++ b
+@@ -10,0 +11 @@
++import { createPaperWorker } from './paper-m1.mjs';
+@@ -60 +61 @@
+-  compassWorker = null } = {}) {
++  compassWorker = null, paperWorker = null } = {}) {
+@@ -220,0 +222,10 @@
++  let paperTimer = null;
++  if (paperWorker) {
++    const tick = () => {
++      if (!liveRunActive) paperWorker.tick().catch(error => {
++        if (error?.message !== 'DEV_SERVICE_TRUST_FILE_UNAVAILABLE')
++          process.stderr.write('PAPER_M1_TICK_BLOCKED\n');
++      });
++    };
++    paperTimer = setInterval(tick, 5000);
++  }
+@@ -242,0 +254,2 @@
++      if (paperTimer) clearInterval(paperTimer);
++      await paperWorker?.pauseForSentinel();
+@@ -273 +286,10 @@
+-  controller.setCompassPause(() => compassWorker.pauseForSentinel());
++  const paperWorker = initialPreflight.status === 'PASS' ? createPaperWorker({
++    controller, clock, publicGroup, outputDirectory: servicePaths.publicRoot,
++    stateReader: () => receipt.readReceiptFile(servicePaths.publicModel),
++    nativeTransportFactory: nativeTransport,
++    readScope: async path => (await readTrustedFile(path, { owner: 0, group: process.getgid(),
++      mode: 0o440, maxBytes: 4096, directoryOwner: 0 })).toString('utf8'),
++  }) : null;
++  controller.setCompassPause(() => Promise.all([
++    compassWorker.pauseForSentinel(), paperWorker?.pauseForSentinel(),
++  ]));
+@@ -275 +297 @@
+-    readModelPath: servicePaths.publicModel, liveController: controller, watchdog, compassWorker,
++    readModelPath: servicePaths.publicModel, liveController: controller, watchdog, compassWorker, paperWorker,

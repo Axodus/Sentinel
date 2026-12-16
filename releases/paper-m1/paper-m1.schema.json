@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion","source","interval","sentinelCloseAt","closeAt","publishedAt","validUntil","budget","rows"],
+  "properties": {
+    "schemaVersion": {"const":1},
+    "source": {"const":"BINANCE_USDM_PUBLIC_REST"},
+    "interval": {"const":"1m"},
+    "sentinelCloseAt": {"anyOf":[{"type":"null"},{"$ref":"#/$defs/time"}]},
+    "closeAt": {"$ref":"#/$defs/time"},
+    "publishedAt": {"$ref":"#/$defs/time"},
+    "validUntil": {"$ref":"#/$defs/time"},
+    "budget": {
+      "type":"object","additionalProperties":false,
+      "required":["used","limit","local","observed","remaining","circuitUntil"],
+      "properties":{
+        "used":{"type":"integer","minimum":0,"maximum":10},
+        "limit":{"const":10},
+        "local":{"type":"integer","minimum":0},
+        "observed":{"type":"integer","minimum":0},
+        "remaining":{"type":"integer","minimum":0,"maximum":10},
+        "circuitUntil":{"type":"number","minimum":0}
+      }
+    },
+    "rows": {"type":"array","maxItems":1010,"items":{
+      "type":"object","additionalProperties":false,"required":["symbol","kind","status","bars"],
+      "properties":{
+        "symbol":{"$ref":"#/$defs/pair"},
+        "kind":{"enum":["CANDIDATE","CONTINUITY_ONLY"]},
+        "status":{"enum":["AVAILABLE","UNSUPPORTED_SYMBOL","CAPACITY","PENDING","BUDGET","BACKOFF","PAPER_ALREADY_RESERVED","PAPER_HTTP_ERROR","M1_INVALID","PAPER_INPUT_CHANGED","SHARED_METER_BUDGET_EXHAUSTED","PAPER_UNAVAILABLE"]},
+        "bars":{"type":"array","maxItems":50,"items":{"$ref":"#/$defs/bar"}}
+      },
+      "if":{"properties":{"status":{"const":"AVAILABLE"}}},
+      "then":{"properties":{"bars":{"minItems":50}}},
+      "else":{"properties":{"bars":{"maxItems":0}}}
+    }}
+  },
+  "$defs":{
+    "time":{"type":"string","format":"date-time","pattern":"Z$"},
+    "pair":{"type":"string","pattern":"^[A-Z0-9]{1,20}USDT$"},
+    "decimal":{"type":"string","pattern":"^[0-9]{1,24}(\\.[0-9]{1,18})?$"},
+    "bar":{
+      "type":"object","additionalProperties":false,
+      "required":["symbol","openAt","closeAt","receivedAt","open","high","low","close","volume"],
+      "properties":{
+        "symbol":{"$ref":"#/$defs/pair"},
+        "openAt":{"$ref":"#/$defs/time"},"closeAt":{"$ref":"#/$defs/time"},"receivedAt":{"$ref":"#/$defs/time"},
+        "open":{"$ref":"#/$defs/decimal"},"high":{"$ref":"#/$defs/decimal"},"low":{"$ref":"#/$defs/decimal"},
+        "close":{"$ref":"#/$defs/decimal"},"volume":{"$ref":"#/$defs/decimal"}
+      }
+    }
+  }
+}
