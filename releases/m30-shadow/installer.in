@@ -20,16 +20,18 @@ import tempfile
 import time
 from pathlib import Path
 
-BASE = "8207730560997c7f1f287c82e6b9daa1799ea1a02c5f3b99b0b18d48600ab791"
-BASE_MANIFEST = "919b7dc36c2dbce1b37dcc88ca29b12151b6a7b917824a97899010eec16dc03e"
+BASE = "cb8a0a857098aba17ebe5e87f348b265ba0f2794ced96ea13ae734858b1f78cd"
+BASE_MANIFEST = "46c92a027c299233291fefded3a70050299dcdaab5456bb50dd2556d92f33bed"
 PACKAGE = "@PACKAGE@"
 MANIFEST = "@MANIFEST@"
-OLD = "/opt/axodus/sentinel-profile-watch-dev-v1-compass-meter-r2-ui-v2-watchdog-continuous-r1-compass-hot-v03-paper-m1-v1"
-NEW = OLD + "-shadow1"
+OLD = "/opt/axodus/sentinel-profile-watch-dev-v1-compass-meter-r2-ui-v2-watchdog-continuous-r1-compass-hot-v03-paper-m1-v1-shadow1"
+NEW = OLD + "-meter-trial"
 PAPER = "/etc/axodus/sentinel/paper-m1-v1.json"
 UNIT = "/etc/systemd/system/sentinel-profile-watch-dev-v1.service"
 POLICY = "/etc/axodus/sentinel/sentinel-profile-watch-dev-v2.json"
 SCOPE = "/etc/axodus/sentinel/compass-public-read-v1.json"
+WIDE_SCOPE = "/etc/axodus/sentinel/m30-shadow-read-v1.json"
+TRIAL_SCOPE_V2 = "/etc/axodus/sentinel/m30-shadow-read-v2.json"
 STATE = "/var/lib/axodus/sentinel/sentinel-profile-watch-dev-v1"
 SERVICE = Path(UNIT).name
 WORKDIR = "trading-core/services/trading-core"
@@ -110,7 +112,7 @@ def verify_archive(data):
     manifest, files = unpack(data)
     if sha(manifest) != MANIFEST:
         raise RuntimeError("MANIFEST_HASH_MISMATCH")
-    verify_payload(manifest_entries(manifest, 44), files)
+    verify_payload(manifest_entries(manifest, 55), files)
     return manifest, files
 
 
@@ -125,10 +127,11 @@ def verify_runtime_contract(files):
 
 
 def verify_delta(original, files):
-    if (files.keys() != original.keys() | {PROFILE + "/shadow/" + name + ".mjs"
-            for name in ("bars","m30-evidence","evaluator","feed","compare","observe")}
+    if (files.keys() != original.keys() | {PROFILE + "/" + name + ".mjs" for name in (
+                "ticker-bridge", "ticker-capture", "m30-shadow-scope", "shadow-market-capture")} | {PROFILE + "/shadow/" + name + ".mjs" for name in ("supervisor-control", "observe-wide",
+                "m30-kline-source", "m30-shadow-producer", "market-handoff-client", "ticker-http-client", "round-proof")}
             or {name for name, data in original.items() if files[name] != data} != {
-                SERVER, CONTROLLER, PROFILE + "/manual-public-r1m3.mjs"}
+                CONTROLLER, SERVER, PROFILE + "/manual-public-r1m3.mjs", PROFILE + "/shadow/observe.mjs", PROFILE + "/shadow/bars.mjs"}
             or files[CONTROLLER] != successor_controller(original[CONTROLLER])):
         raise RuntimeError("UNEXPECTED_PAYLOAD_DELTA")
     verify_runtime_contract(files)
@@ -139,12 +142,53 @@ def successor_controller(original):
     marker = b"const LEGACY_PACKAGE_SHA256S = Object.freeze([\n"
     if original.count(stage) != 1 or original.count(marker) != 1 or BASE.encode() in original:
         raise RuntimeError("PREDECESSOR_CONTROLLER_CONTRACT_MISMATCH")
-    marker_mock = b"return { get: async (path, query, timeout, signal) => {"
-    if original.count(marker_mock)!=1:
-        raise RuntimeError("TRANSPORT_WRAPPER_MISMATCH")
-    original = original.replace(marker_mock, b"return { offlineMock: offlineMock && upstream.offlineMock === true, get: async (path, query, timeout, signal) => {")
-    return original.replace(stage, f"stage: '{NEW}',".encode()).replace(
+    rebound = original.replace(stage, f"stage: '{NEW}',".encode()).replace(
         marker, marker + f"  '{BASE}',\n".encode())
+
+
+    prefix = b"""import { tickerBridge } from './ticker-bridge.mjs';
+import { captureTicker } from './ticker-capture.mjs';
+import { createShadowMarketCapture } from './shadow-market-capture.mjs';
+import { verifyShadowScope } from './m30-shadow-scope.mjs';
+import { readRoundProof } from './shadow/round-proof.mjs';
+"""
+    tail = b"""    async readShadowRound(closeAt) {
+      await authorizeShadow();
+      return readRoundProof(closeAt,now());
+    },
+    async readShadowTicker(closeAt) {
+      await authorizeShadow();
+      const batch = ticker.read(closeAt);
+      await authorizeShadow();
+      return batch;
+    },
+    async readShadowMarket(request) {
+      await authorizeShadow();
+      shadowMarket.read(request);
+      await authorizeShadow();
+      return shadowMarket.read(request);
+    },
+"""
+    guard = b"""  const ticker = tickerBridge({clock:now});
+  const shadowMarket = createShadowMarketCapture(now);
+  async function authorizeShadow() {
+    const {binding} = await admitted();
+    const bytes = await readTrustedFile(runtimePath('/etc/axodus/sentinel/m30-shadow-read-v1.json'),
+      {owner:trustOwner,group:process.getgid(),mode:0o440,maxBytes:4096,
+        directoryOwner:trustOwner,trustedAnchor:testRoot});
+    verifyShadowScope(JSON.parse(bytes.toString('utf8')), {packageSha256:binding.packageSha256,now:now()});
+  }
+"""
+    def patch_once(data, old, new):
+        if data.count(old) != 1:
+            raise RuntimeError("PREDECESSOR_CONTROLLER_CONTRACT_MISMATCH")
+        return data.replace(old, new)
+    rebound=patch_once(rebound,b"  let running = false;",guard+b"  let running = false;")
+    rebound=patch_once(rebound,b"    compassAuthority: admitted,\n",b"    compassAuthority: admitted,\n"+tail)
+    rebound=patch_once(rebound,b"}, offlineMock, softPolicyRevision:",
+      b"}, offlineMock, tickerCaptureFactory: (transport,closeAt,clock) =>\n"
+      b"            captureTicker(shadowMarket.wrap(transport,closeAt),ticker,{closeAt,clock}), softPolicyRevision:")
+    return prefix+rebound
 
 
 def trusted_directory(directory, uid, gid=None, mode=None):
@@ -162,7 +206,7 @@ def verify_stage(stage, uid, gid, package=BASE, manifest_hash=BASE_MANIFEST):
     data = read_regular(stage / "MANIFEST.json", 0o444, uid, gid)
     if current != binding(package, manifest_hash) or sha(data) != manifest_hash:
         raise RuntimeError("STAGE_BINDING_MISMATCH")
-    entries = manifest_entries(data, 38 if package == BASE else 44)
+    entries = manifest_entries(data, 44 if package == BASE else 55)
     files = {}
     for item in stage.rglob("*"):
         if stat.S_ISDIR(item.lstat().st_mode):
@@ -577,7 +621,7 @@ def install(*, root="/", runner=None, probe=None, state_probe=None, clock=time.t
         raise RuntimeError("SUCCESSOR_ROLLED_BACK:" + stage) from cause
 
 
-UNIT_SHA = "52e9f5141ab401499e838215f8014b10abeb5d543179517c45f11a58dcb0c908"
+UNIT_SHA = "9f436a7a6d9e5d317e9f12ad2bf686ec529086e27c58b78455efd05b891a5551"
 TRIAL = "sentinel-m30-shadow-check.service"
 SEED = "/api/compass-shadow?profile=M30"
 
@@ -588,7 +632,7 @@ def guard_paper(root, uid, group, policy, now):
         return
     # Never rewrite, renew or transfer a previous PAPER_M1 allowance.
     obj = json.loads(read_regular(path, 0o440, uid, group))
-    if (obj.get("packageSha256") != BASE or obj.get("consumer") != "PAPER_M1"
+    if (obj.get("packageSha256") != "8207730560997c7f1f287c82e6b9daa1799ea1a02c5f3b99b0b18d48600ab791" or obj.get("consumer") != "PAPER_M1"
             or obj.get("sentinelPolicyId") != policy["policyId"]
             or type(obj.get("expiresAt")) is not int or obj["expiresAt"] > now * 1000):
         raise RuntimeError("PAPER_AUTHORITY_NOT_EXPIRED_OR_MISMATCH")
@@ -650,11 +694,14 @@ def transient_args(hosts, ips):
             "/usr/bin/node",NEW+"/"+PROFILE+"/shadow/observe.mjs",*ips]
 
 
-def supervise(child, ips, timeout=2520, effective=None, process_start=None, preflight=False):
+def supervise(child, ips, timeout=2520, effective=None, process_start=None, preflight=False, meter_exchange=None, trial_authority=None):
     effective = effective or (lambda: unit_properties_trial())
     process_start = process_start or (lambda pid: Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()[19])
     deadline=time.monotonic()+timeout
     completed=False
+    identity=None
+    last_meter_id=0
+    route_releases=0
     lines=queue.Queue()
     def read_lines():
         try:
@@ -662,17 +709,32 @@ def supervise(child, ips, timeout=2520, effective=None, process_start=None, pref
         finally: lines.put(None)
     threading.Thread(target=read_lines,daemon=True).start()
     while True:
+        if trial_authority is not None:
+            trial_authority()
         remaining=deadline-time.monotonic()
         if remaining<=0: raise RuntimeError("TRIAL_SUPERVISOR_TIMEOUT")
-        try: line=lines.get(timeout=remaining)
-        except queue.Empty: raise RuntimeError("TRIAL_SUPERVISOR_TIMEOUT") from None
+        try:
+            line=lines.get(timeout=min(remaining,0.25) if trial_authority is not None else remaining)
+        except queue.Empty:
+            if trial_authority is not None:
+                continue
+            raise RuntimeError("TRIAL_SUPERVISOR_TIMEOUT") from None
+        if trial_authority is not None:
+            trial_authority()
         if line is None: break
         try: value=json.loads(line)
         except ValueError: value={}
-        if value.get("event")=="ROUTE_CHECK":
+        if not isinstance(value, dict):
+            raise RuntimeError("TRIAL_PROTOCOL_INVALID")
+        event=value.get("event")
+        if event in {"ROUTE_CHECK", "SHADOW_METER"}:
+            if event=="SHADOW_METER" and identity is None:
+                raise RuntimeError("TRIAL_METER_UNAVAILABLE")
             pid=value.get("pid")
             if type(pid) is not int or pid<=0: raise RuntimeError("TRIAL_IDENTITY_INVALID")
             start=process_start(pid)
+            if identity is not None and identity!=(pid,start):
+                raise RuntimeError("TRIAL_PROCESS_CHANGED")
             for _ in range(2):
                 f=effective()
                 expected={"MainPID":str(pid),"ActiveState":"active","NoNewPrivileges":"yes","DynamicUser":"yes","ProtectSystem":"strict","Restart":"no"}
@@ -681,7 +743,33 @@ def supervise(child, ips, timeout=2520, effective=None, process_start=None, pref
                 if f.get("IPAddressDeny")!="any" and sorted(f.get("IPAddressDeny","").split())!=["0.0.0.0/0","::/0"]: raise RuntimeError("TRIAL_DENY_INVALID")
                 if sorted(f.get("IPAddressAllow","").split())!=sorted(["127.0.0.1/32"]+[x+"/32" for x in ips]): raise RuntimeError("TRIAL_ALLOW_INVALID")
             if process_start(pid)!=start: raise RuntimeError("TRIAL_PROCESS_CHANGED")
-            child.stdin.write("PROPERTIES_VERIFIED\n");child.stdin.flush()
+            identity=(pid,start)
+            if event=="SHADOW_METER":
+                request=value.get("request")
+                if (preflight or meter_exchange is None or route_releases<2 or
+                    set(value)!={"event","pid","request"} or not isinstance(request,dict)):
+                    raise RuntimeError("TRIAL_METER_UNAVAILABLE")
+                request_id=request.get("id")
+                if type(request_id) is not int or request_id!=last_meter_id+1 or len(line)>8192:
+                    raise RuntimeError("TRIAL_METER_PROTOCOL_INVALID")
+                last_meter_id=request_id
+                reply=meter_exchange(request,deadline)
+                if (process_start(pid)!=start or effective().get("MainPID")!=str(pid)):
+                    raise RuntimeError("TRIAL_PROCESS_CHANGED")
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("TRIAL_SUPERVISOR_TIMEOUT")
+                if not isinstance(reply,dict) or reply.get("id")!=request_id or type(reply.get("ok")) is not bool:
+                    raise RuntimeError("TRIAL_METER_PROTOCOL_INVALID")
+                if not reply["ok"]:
+                    raise RuntimeError("TRIAL_METER_DENIED")
+                encoded=json.dumps({"event":"SHADOW_METER_REPLY","reply":reply},separators=(",",":"))
+                if len(encoded.encode())>1_000_000:
+                    raise RuntimeError("TRIAL_METER_PROTOCOL_INVALID")
+                child.stdin.write(encoded+"\n")
+            else:
+                route_releases+=1
+                child.stdin.write("PROPERTIES_VERIFIED\n")
+            child.stdin.flush()
         else:
             if preflight and line.strip()=="TRANSIENT_ROUTE_PRECHECK_PASS": completed=True
             if not preflight and value.get("event")=="SHADOW_FINISHED" and value.get("result")=="CURRENT": completed=True
@@ -693,23 +781,30 @@ def unit_properties_trial():
     r=systemctl("show",TRIAL,*("--property="+k for k in keys))
     return dict(line.split("=",1) for line in r.stdout.splitlines() if "=" in line)
 
-def measurement(ips, preflight=False):
+def measurement(ips, preflight=False, *, meter_exchange=None, wide=False, trial_authority=None):
+    if trial_authority is not None:
+        trial_authority()
     with tempfile.TemporaryDirectory(dir="/run", prefix="compass-shadow-") as directory:
         file=Path(directory)/"hosts"
         write_new(file,("127.0.0.1 localhost\n"+"".join(ip+" fstream.binance.com\n" for ip in ips)).encode(),0o444,0,0)
         args=transient_args(file,ips)
         if preflight: args.append("--check")
+        elif wide: args.append("--wide")
         child=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
         completed=False
         try:
-            supervise(child,ips,15 if preflight else 2520,preflight=preflight)
+            supervise(child,ips,15 if preflight else 2520,preflight=preflight,meter_exchange=meter_exchange,trial_authority=trial_authority)
             completed=True
         finally:
             try:
                 if not completed: systemctl("stop",TRIAL)
             finally:
-                if child.poll() is None: child.kill()
-                child.wait(timeout=5)
+                try:
+                    if child.poll() is None: child.kill()
+                    child.wait(timeout=5)
+                finally:
+                    child.stdin.close()
+                    child.stdout.close()
 
 def check_trial_idle():
     for attempt in range(10):
@@ -808,11 +903,75 @@ def live_store(account):
         return json.load(f)
 
 
+def verify_wide_authority(root, uid, gid, now, *, observe=False):
+    path=p(root,WIDE_SCOPE)
+    for parent in path.parents:
+        if parent.is_relative_to(root):
+            trusted_directory(parent,uid)
+    try:
+        body=json.loads(read_regular(path,0o440,uid,gid))
+    except FileNotFoundError as error:
+        raise RuntimeError("SHADOW_SCOPE_MISSING") from error
+    fields={"version","enabled","packageSha256","notBefore","expiresAt","host","maxRequests","endpoints"}
+    endpoints={"/fapi/v1/exchangeInfo","/fapi/v1/ticker/24hr","/fapi/v1/depth","/fapi/v1/klines"}
+    if (not isinstance(body,dict) or set(body)!=fields or body["version"]!="M30_SHADOW_PUBLIC_V1"
+            or body["enabled"] is not True or body["packageSha256"]!=PACKAGE
+            or body["host"]!="fapi.binance.com" or body["maxRequests"]!=2002
+            or not isinstance(body["endpoints"],list) or len(body["endpoints"])!=4
+            or any(not isinstance(item,str) for item in body["endpoints"]) or set(body["endpoints"])!=endpoints
+            or type(body["notBefore"]) is not int or type(body["expiresAt"]) is not int
+            or not body["notBefore"]<=int(now*1000)<body["expiresAt"]
+            or body["expiresAt"]-body["notBefore"]>3_600_000):
+        raise RuntimeError("SHADOW_SCOPE_INVALID")
+    if observe:
+        target=(int(now)//1800+1)*1800
+        if target-now<60 or body["expiresAt"]<=(target+280)*1000:
+            raise RuntimeError("SHADOW_SCOPE_WINDOW_SHORT")
+
+
+def trial_authority_v2(root, uid, gid, package, *, clock=time.time):
+    """Latch a protected grant to the exact bytes, paths and duration reviewed."""
+    root=Path(root)
+    path=p(root,TRIAL_SCOPE_V2)
+    if not isinstance(package,str) or len(package)!=64 or any(c not in '0123456789abcdef' for c in package):
+        raise RuntimeError("TRIAL_V2_PACKAGE_INVALID")
+    endpoint_public="wss://fstream.binance.com/public/stream"
+    endpoint_candles="wss://fstream.binance.com/market/stream"
+    fields={"version","enabled","packageSha256","notBefore","expiresAt","routes","depthIntervalMs"}
+    latched=None
+
+    def verify():
+        nonlocal latched
+        try:
+            for parent in path.parents:
+                if parent.is_relative_to(root):
+                    trusted_directory(parent,uid)
+            data=read_regular(path,0o440,uid,gid)
+            obj=json.loads(data)
+        except (OSError,ValueError,RuntimeError) as error:
+            raise RuntimeError("TRIAL_V2_SCOPE_UNAVAILABLE") from error
+        if (not isinstance(obj,dict) or set(obj)!=fields or
+                obj["version"]!="SENTINEL_COMPASS_WS_TRIAL_V2" or obj["enabled"] is not True
+                or obj["packageSha256"]!=package or obj["depthIntervalMs"]!=500
+                or obj["routes"]!={endpoint_public:["depth20"],endpoint_candles:["kline_30m","kline_5m"]}
+                or type(obj["notBefore"]) is not int or type(obj["expiresAt"]) is not int
+                or not 0<obj["expiresAt"]-obj["notBefore"]<=3_600_000):
+            raise RuntimeError("TRIAL_V2_SCOPE_INVALID")
+        if not obj["notBefore"]<=int(clock()*1000)<obj["expiresAt"]:
+            raise RuntimeError("TRIAL_V2_SCOPE_OUTSIDE_WINDOW")
+        digest=sha(data)
+        if latched is not None and digest!=latched:
+            raise RuntimeError("TRIAL_V2_SCOPE_CHANGED")
+        latched=digest
+
+    verify()
+    return verify
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=["validate","apply","rollback"])
+    parser.add_argument("action",choices=["validate","apply","observe","rollback"])
     action=parser.parse_args().action
-    installed=False
     try:
         _, files=verify_archive(ARCHIVE.read_bytes())
         verify_runtime_contract(files)
@@ -824,19 +983,27 @@ def main():
         if action=="rollback":
             print(json.dumps(rollback()))
             return 0
+        account=pwd.getpwnam("ax-sentinel")
+        verify_wide_authority(Path("/"),0,account.pw_gid,time.time(),observe=action=="observe")
         check_trial_idle()
-        mark("INSTALL_PREFLIGHT")
-        status=install()
-        installed=True
-        ips=status.pop("pins")
-        print(json.dumps(status),flush=True)
-        measurement(ips)
+        if action=="apply":
+            status=install()
+            status.pop("pins")
+            print(json.dumps(status))
+            return 0
+        verify_stage(Path(NEW),0,0,PACKAGE,MANIFEST)
+        policy_bytes=read_regular(Path(POLICY),0o440,0,account.pw_gid)
+        scope_bytes=read_regular(Path(SCOPE),0o440,0,account.pw_gid)
+        verify_sealed_authority(Path(NEW),policy_bytes,scope_bytes)
+        policy=json.loads(policy_bytes)
+        if read_unit(systemctl,NEW,policy)["ActiveState"]!="active":
+            raise RuntimeError("SUCCESSOR_NOT_ACTIVE")
+        measurement(route_check(policy),wide=True)
         check_trial_idle()
-        mark("SHADOW_COMPLETE")
         return 0
     except (OSError,RuntimeError,subprocess.SubprocessError,ValueError) as error:
         reason=str(error) if type(error) is RuntimeError else type(error).__name__
-        print(json.dumps({"status":"INSTALLED_TRIAL_UNVERIFIED" if installed else "BLOCKED","reason":reason}))
+        print(json.dumps({"status":"BLOCKED","reason":reason}))
         return 2
 
 

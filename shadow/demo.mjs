@@ -9,7 +9,7 @@ let server;
 const session=await warmed((view,symbol)=>server?.publish(view,symbol));
 try {
   if(rollover)await beforeBoundary(session);
-  server=await dashboard(session.app.view,4182);
+  server=await dashboard(session.app.view,4182,false,session.app.watchEvidence);
   console.log('Compass v0.3 • SYNTHETIC SHADOW • http://127.0.0.1:4182/app');
   console.log('Playback starts in 5 seconds. No exchange connection. Ctrl+C to stop.');
   const stop=new AbortController();

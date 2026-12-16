@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile, mkdir, mkdtemp } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, mkdtemp, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const [root,stage]=process.argv.slice(2);
@@ -32,7 +32,8 @@ const transport={offlineMock:true,async get(path,q){
   requests.push([path,q]);
   let data;
   if(path.endsWith('/exchangeInfo'))data={symbols:[{symbol,status:'TRADING',contractType:'PERPETUAL',quoteAsset:'USDT',baseAsset:'MOCK'}]};
-  else if(path.endsWith('/24hr'))data=[{symbol,quoteVolume:'999999',closeTime:clock(),priceChangePercent:'1.2'}];
+  else if(path.endsWith('/24hr'))data=[{symbol,quoteVolume:'999999',closeTime:clock(),priceChangePercent:'1.2'},
+    {symbol:'未USDT',quoteVolume:'15'}];
   else if(path.endsWith('/depth'))data={E:clock(),bids:[['100','2000']],asks:[['100.01','2000']]};
   else {
     assert.equal(path,'/fapi/v1/klines');
@@ -97,6 +98,39 @@ try{
   assert.equal((await (await fetch(url,{headers})).json()).status,'UNAVAILABLE');
   time=target+50000;
   const receipt=await run();
+  const scopePath=join(root,'etc/axodus/sentinel/m30-shadow-read-v1.json');
+  const protectedPolicy=await read(join(root,SERVICE_PATHS.policy));
+  const headersShadow={'x-sentinel-shadow':'1'};
+  const handoff=kind=>app.address+'/api/shadow-market?kind='+kind+'&closeAt='+encodeURIComponent(iso(target))+
+    (kind==='exchangeInfo'?'':'&symbol='+symbol);
+  assert.equal((await fetch(handoff('depth'),{headers:headersShadow})).status,503);
+  await writeFile(scopePath,JSON.stringify({version:'M30_SHADOW_PUBLIC_V1',enabled:true,
+    packageSha256:protectedPolicy.packageSha256,notBefore:target,expiresAt:target+300000,
+    host:'fapi.binance.com',maxRequests:2002,
+    endpoints:['/fapi/v1/exchangeInfo','/fapi/v1/ticker/24hr','/fapi/v1/depth','/fapi/v1/klines']}),{mode:0o440});
+  const beforeHandoff=requests.length;
+  for(const kind of ['exchangeInfo','m30History','depth']){
+    const response=await fetch(handoff(kind),{headers:headersShadow});
+    assert.equal(response.status,200,kind);
+    assert.equal((await response.json()).closeAt,iso(target));
+  }
+  const tickerUrl=app.address+'/api/shadow-ticker?closeAt='+encodeURIComponent(iso(target));
+  const tickerResponse=await fetch(tickerUrl,{headers:headersShadow});
+  assert.equal(tickerResponse.status,200);
+  assert.deepEqual((await tickerResponse.json()).rows.map(row=>row.symbol),[symbol]);
+  assert.equal(requests.length,beforeHandoff);
+  const proofUrl=app.address+'/api/shadow-round?closeAt=';
+  const proofResponse=await fetch(proofUrl+encodeURIComponent(iso(target)),{headers:headersShadow});
+  assert.equal(proofResponse.status,200);
+  const proof=await proofResponse.json();
+  assert.deepEqual(Object.keys(proof).sort(),['closeAt','digest','evaluated','schema']);
+  assert.equal(proof.closeAt,iso(target));
+  assert.equal(proof.evaluated,1);
+  assert.match(proof.digest,/^[0-9a-f]{64}$/);
+  assert.equal((await fetch(proofUrl+encodeURIComponent(iso(target-M30)),{headers:headersShadow})).status,503);
+  await unlink(scopePath);
+  assert.equal((await fetch(proofUrl+encodeURIComponent(iso(target)),{headers:headersShadow})).status,503);
+  assert.equal((await fetch(handoff('depth'),{headers:headersShadow})).status,503);
   const early=await seed();
   assert.equal(early.m30[symbol].availableAt,iso(target+50006));
   assert.equal(early.lastRound.collectedAt,receipt.marketCollectedAt);

@@ -1,5 +1,74 @@
 # Compass M30 rollover trial
 
+## Operational trial V2
+
+The supervisor now has a tested authority check for an isolated trial. Its
+protected document binds the candidate digest, the exact public depth and
+market candle streams, 500 ms depth, and a validity window of at most one hour.
+The supervisor pins the first verified document and stops on removal,
+replacement or expiry, including while the child is silent.
+
+This source change does not provision a V2 scope or activate it on any
+released operator entry. The installed Sentinel package does not export a
+protected, minimal prior-state seed for a second store. The installed
+dashboard read model is not a state transplant. A trial comparing accumulated
+state requires matching prior state in both isolated stores and an installed
+or separately served panel connected to that same trial. The current V1
+package and its stage remain valid historical artifacts.
+
+## Wide M30 successor
+
+Build against the immutable `cb8a0a857098aba17ebe5e87f348b265ba0f2794ced96ea13ae734858b1f78cd`
+predecessor. Pass the directory containing its `SENTINEL-SHADOW.tar.gz` to
+`bash releases/m30-shadow/verify.sh`. The tests use synthetic data and a
+simulated service manager. The packaged Node entry runs with the real
+producer, injected clock and I/O, and the supervisor over pipes.
+
+### Future operator sequence
+
+Run from the verified delivery directory. The wrapper verifies the bundle
+again inside its privileged process. The stage preserves the existing REST
+dashboard, automatic watchdog, histories and budget. The legacy comparison
+observer remains available at its existing Node entry without `--wide`.
+
+1. Run `sha256sum -c SHA256SUMS` and `bash apply.sh validate`.
+2. Before apply, the administrator must provide an independently approved
+   `/etc/axodus/sentinel/m30-shadow-read-v1.json`, mode `0440`, owned
+   by root with the Sentinel service group. It must bind the exact successor
+   package and have a validity window of at most one hour. The updater
+   refuses missing, stale or mismatched scope before starting a unit.
+3. Run `bash apply.sh apply` in the supported maintenance window. This
+   starts the successor but does not launch the trial.
+4. Wait for the successor to complete one Sentinel round. It supplies
+   contiguous closed M30 history from its existing requests. With at least
+   60 seconds before the subsequent close and enough scope to cover the
+   trial deadline, run `bash apply.sh observe`. The scoped transient unit
+   subscribes to the wide universe and requires one new closed WebSocket
+   frame per symbol. An incomplete or changed universe, missing inputs or a
+   current-round proof mismatch cannot yield CURRENT. CURRENT here means
+   per-symbol scanner evidence matched for that close before stored state was
+   applied. The report always marks accumulated-state comparison
+   `NOT_COMPARED`.
+5. To restore the predecessor, run `bash apply.sh rollback` in the
+   supported maintenance window after the current close is persisted.
+
+The observer publishes its own snapshot only to temporary storage and emits
+the comparative result and timings to the invoking terminal. It records
+the close to last WebSocket frame, metadata, ticker, depth and snapshot
+separately. The baseline supplies a digest of current-round scanner rows,
+including cutoff, symbols, direction, checks, disposition and reasons. The
+scope-protected endpoint serves only the digest and coverage. It publishes
+after a completed Sentinel receipt. The offline fixture includes a prior
+eligible instrument with a candle-quality regression and an old instrument
+that no longer belongs to the universe. The accumulated views differ while
+the round proof matches. The shared
+ticker and depth evidence still comes from the Sentinel REST collector.
+The default dashboard remains the source displayed to users.
+
+## Historical release record
+
+The steps and hashes below describe the original `cb8a0a85…` release.
+
 Local DEV, one boundary. The installed dashboard stays on REST. No order path,
 new REST allowance, subscription daemon, manual scan or watchdog change.
 

@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]:-./apply.sh}")"
 umask 077
 action=${1:-apply}
 case "$action" in
-  apply|rollback) launch=(/usr/bin/sudo /usr/bin/python3 -IB);;
+  apply|observe|rollback) launch=(/usr/bin/sudo /usr/bin/python3 -IB);;
   validate) launch=(/usr/bin/python3 -IB);;
   *) exit 2;;
 esac
@@ -12,11 +12,6 @@ digest=@BUNDLE@
 printf '%s  UPDATE.tar.gz\n' "$digest" | /usr/bin/sha256sum -c -
 log=$(/usr/bin/mktemp "$HOME/compass-transition.XXXXXXXX")
 echo "Private transition log: $log"
-if [[ $action != validate ]]; then
-/usr/bin/python3 -IB - "$log" <<'CHECKPOINT' | /usr/bin/tee -a "$log"
-@CHECKPOINT@
-CHECKPOINT
-fi
 "${launch[@]}" -c '
 import hashlib,io,os,pathlib,subprocess,sys,tarfile,tempfile
 raw=sys.stdin.buffer.read(2000001)

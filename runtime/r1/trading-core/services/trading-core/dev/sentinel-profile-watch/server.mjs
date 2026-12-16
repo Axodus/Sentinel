@@ -112,6 +112,13 @@ export async function startProfileWatchServer({ stateDirectory, fixturePath = jo
     [route, { type, data: await readFile(join(here, 'assets', filename)) }])));
   let scheduleFailure = null;
   let liveRunActive = false;
+  const subscribers = new Set();
+  const publishEvent = () => {
+    for (const listener of subscribers) {
+      if (!listener.writable || listener.writableLength > 8192) listener.destroy();
+      else listener.write('event: round-published\ndata: {}\n\n');
+    }
+  };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     const send = (code, value) => {
@@ -137,12 +144,45 @@ export async function startProfileWatchServer({ stateDirectory, fixturePath = jo
         response.writeHead(200, { 'content-type': asset.type, 'cache-control': 'no-store',
           'x-content-type-options': 'nosniff' });
         response.end(asset.data);
+      } else if (request.method === 'GET' && request.url === '/api/round-events?profile=M30') {
+        const host = `127.0.0.1:${server.address().port}`;
+        if (!liveController || request.headers.host !== host ||
+            (request.headers.origin && request.headers.origin !== `http://${host}`) ||
+            request.headers['sec-fetch-site'] === 'cross-site') {
+          return send(403, {error:'LOCAL_ONLY'});
+        }
+        if (subscribers.size >= 8) return send(503, {error:'SUBSCRIBER_LIMIT'});
+        response.writeHead(200, {'content-type':'text/event-stream', 'cache-control':'no-store',
+          'x-content-type-options':'nosniff'});
+        subscribers.add(response);
+        response.once('close', () => subscribers.delete(response));
+        response.write(': connected\n\n');
+        return;
       } else if (request.method === 'GET' && url.pathname === '/api/state') {
         if (url.searchParams.get('profile') !== 'M30') return send(400, { error: 'PROFILE_NOT_AVAILABLE' });
         const current = readModelPath ? await readModel() : { ...await watch.getState(), scheduleFailure };
         if (watchdog) current.watchdog = await watchdog.snapshot();
         send(200, liveController ? { ...current, mode: 'LIVE_DEV_PUBLIC', source: liveSource,
           operationallyActionable: false, preflight: initialPreflight } : current);
+      } else if (request.method === 'GET' && url.pathname === '/api/shadow-market') {
+        const kind = url.searchParams.get('kind');
+        const fields = kind === 'exchangeInfo' ? ['closeAt', 'kind'] : ['closeAt', 'kind', 'symbol'];
+        if (!liveController?.readShadowMarket || request.headers.host !== `127.0.0.1:${server.address().port}` ||
+            request.headers.origin || request.headers['x-sentinel-shadow'] !== '1' ||
+            [...url.searchParams.keys()].length !== fields.length ||
+            fields.some(key => url.searchParams.getAll(key).length !== 1) ||
+            !['exchangeInfo', 'depth', 'm30History'].includes(kind)) return send(403, {error:'LOCAL_ONLY'});
+        try {
+          return send(200, await liveController.readShadowMarket({kind,
+            closeAt:url.searchParams.get('closeAt'), symbol:url.searchParams.get('symbol')}));
+        } catch { return send(503, {error:'SHADOW_MARKET_UNAVAILABLE'}); }
+      } else if (request.method === 'GET' && url.pathname === '/api/shadow-ticker') {
+        if (!liveController?.shadowTickerBroker || request.headers.host !== `127.0.0.1:${server.address().port}` ||
+            request.headers.origin || request.headers['x-sentinel-shadow'] !== '1' ||
+            [...url.searchParams.keys()].some(key => key !== 'closeAt') || url.searchParams.getAll('closeAt').length !== 1)
+          return send(403, { error: 'LOCAL_ONLY' });
+        try { return send(200, await liveController.shadowTickerBroker.read(url.searchParams.get('closeAt'))); }
+        catch { return send(503, { error: 'SHADOW_TICKER_UNAVAILABLE' }); }
       } else if (request.method === 'GET' && url.pathname === '/api/compass') {
         if (url.searchParams.get('profile') !== 'M30') return send(400, { error: 'PROFILE_NOT_AVAILABLE' });
         const current = readModelPath ? await readModel() : { ...await watch.getState(), scheduleFailure };
@@ -200,7 +240,10 @@ export async function startProfileWatchServer({ stateDirectory, fixturePath = jo
       // Both manual and scheduled work share one lock and the same controller/store/C06 path.
       await liveController.preflight();
       const result = await liveController.run();
-      if (result.receiptPath) await publishLiveReceipt(result.receiptPath);
+      if (result.receiptPath) {
+        await publishLiveReceipt(result.receiptPath);
+        publishEvent();
+      }
       if (trigger === 'MANUAL' && watchdog) {
         const handled = Boolean(result.receiptPath) || ['DUPLICATE_CLOSED_CANDLE', 'NO_NEW_OBSERVATION',
           'C06_CLOSE_ALREADY_CONSUMED'].includes(result.status);
@@ -240,7 +283,9 @@ export async function startProfileWatchServer({ stateDirectory, fixturePath = jo
   }
   return { server, watch, fixture, watchdog, address: `http://127.0.0.1:${server.address().port}`,
     close: async () => { if (timer) clearInterval(timer); if (compassTimer) clearInterval(compassTimer);
-      watchdog?.stop(); await new Promise((done) => server.close(done)); } };
+      watchdog?.stop();
+      for (const listener of subscribers) listener.end();
+      await new Promise((done) => server.close(done)); } };
 }
 
 export async function startSystemdDevService({ controller, servicePaths, publicGroup, port = 4177,

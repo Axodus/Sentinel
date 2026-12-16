@@ -1,4 +1,9 @@
+import { createShadowMarketCapture } from './shadow-market-capture.mjs';
 import { createHash, randomUUID } from 'node:crypto';
+import { tickerBridge } from './ticker-bridge.mjs';
+import { captureTicker } from './ticker-capture.mjs';
+import { createTickerBroker } from './ticker-local-broker.mjs';
+import { verifyShadowScope } from './m30-shadow-scope.mjs';
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { hostname, userInfo } from 'node:os';
@@ -272,7 +277,7 @@ export function createDevServiceController({ readPolicy = null,
   c06Directory = SERVICE_PATHS.c06, attemptsDirectory = SERVICE_PATHS.attempts,
   ledgerFactory = () => createAuthorizationLedger(c06Directory, now),
   transportFactory = nativeTransport, runCore = runManualCore, offlineMock = false, testRoot = null,
-  verifyUnit = verifyRuntime, sharedMeterFactory = null } = {}) {
+  verifyUnit = verifyRuntime, sharedMeterFactory = null, tickerCaptureFactory = null, readShadowScope = null } = {}) {
   if (testRoot !== null && (!offlineMock || typeof testRoot !== 'string' || !testRoot.startsWith('/') || testRoot === '/')) {
     fail('DEV_SERVICE_TEST_ROOT_FORBIDDEN');
   }
@@ -282,6 +287,13 @@ export function createDevServiceController({ readPolicy = null,
   const trustOwner = testRoot === null ? 0 : process.getuid();
   const trustGroup = testRoot === null ? 0 : process.getgid();
   readPolicy ??= () => readPolicyFile(runtimePaths.policy, process.getgid(), trustOwner, testRoot);
+  readShadowScope ??= async () => {
+    const bytes=await readTrustedFile(runtimePath('/etc/axodus/sentinel/m30-shadow-read-v1.json'),
+      {owner:trustOwner,group:process.getgid(),mode:0o440,maxBytes:4096,directoryOwner:trustOwner,trustedAnchor:testRoot});
+    const text=bytes.toString('utf8'), value=JSON.parse(text);
+    if (JSON.stringify(value)!==text.trim()) fail('SHADOW_SCOPE_CLOSED');
+    return value;
+  };
   readBinding ??= () => readServiceBinding(runtimePaths.stage, trustOwner, trustGroup, testRoot);
   readManifestBytes ??= async () => {
     const binding = await readBinding(); return readAndVerifyManifest(runtimePaths.stage, binding, trustOwner, trustGroup, testRoot);
@@ -290,6 +302,12 @@ export function createDevServiceController({ readPolicy = null,
   receiptDirectory = receiptDirectory ?? runtimePaths.receipts;
   c06Directory = c06Directory ?? runtimePaths.c06;
   attemptsDirectory = attemptsDirectory ?? runtimePaths.attempts;
+  const earlyTicker = tickerBridge({clock: now});
+  const shadowMarket = createShadowMarketCapture(now);
+  const capture = tickerCaptureFactory ?? ((transport,closeAt,clock) =>
+    captureTicker(transport,earlyTicker,{closeAt,clock}));
+  tickerCaptureFactory = (transport,closeAt,clock) =>
+    capture(shadowMarket.wrap(transport,closeAt),closeAt,clock);
   let running = false;
   let compassPause = null;
   let dnsCache = null;
@@ -317,10 +335,21 @@ export function createDevServiceController({ readPolicy = null,
     await verifyUnit(policy);
     return { policy, binding, manifestBytes };
   };
+  const authorizeShadow = async () => {
+    const {binding} = await admitted();
+    verifyShadowScope(await readShadowScope(), {packageSha256:binding.packageSha256,now:now()});
+  };
   return {
     isActive: () => running,
     sharedMeter,
     compassAuthority: admitted,
+    shadowTickerBroker: createTickerBroker({bridge:earlyTicker, authorize:authorizeShadow}),
+    async readShadowMarket(request) {
+      await authorizeShadow();
+      shadowMarket.read(request);
+      await authorizeShadow();
+      return shadowMarket.read(request);
+    },
     setCompassPause: callback => { compassPause = callback; },
     async preflight() {
       await admitted();
@@ -404,7 +433,7 @@ export function createDevServiceController({ readPolicy = null,
               await sharedMeter.observe(response);
               return response;
             } };
-          }, offlineMock, softPolicyRevision: M30_DEV_SOFT_POLICY,
+          }, offlineMock, tickerCaptureFactory, softPolicyRevision: M30_DEV_SOFT_POLICY,
           verifyRoundBinding, verifyTerminal: verifyActivePolicy, verifyTransport: verifyActivePolicy,
           maxRounds: Number.isSafeInteger(policy.maxRounds) ? policy.maxRounds : null, publishReadModel: false });
       } finally { running = false; }

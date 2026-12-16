@@ -730,7 +730,7 @@
       notice.textContent = state.lastRound ? `${statusLabel[state.lastRound.status] ?? 'Outcome unknown'} · ${recorded ? 'Recorded read-only' : (state.lastRound.trigger === 'SCHEDULE' || (state.watchdog?.lastHandledCloseAt === state.lastRound.closeAt && state.watchdog?.lastTrigger === 'SCHEDULE')) ? 'Scheduled analysis' : 'Manual analysis'} · ${state.parameterRevision ?? 'Version unavailable'}${state.lastRound.failureReason ? ` · ${state.lastRound.failureReason}` : ''}${live ? '' : ' · historical evidence only'}` : live && state.preflight?.status === 'BLOCKED'
         ? `Analysis is unavailable · ${readableError(state.preflight.reason)}` : 'Awaiting first observation.';
     }
-    async function getState() { const response = await fetch(`/api/state?profile=${encodeURIComponent(profile.value)}`); if (!response.ok) throw new Error(`State unavailable (${response.status})`); render(await response.json()); await getCompass().catch(() => renderCompass({ status: 'UNAVAILABLE' })); }
+    async function getState() { const response = await fetch(`/api/state?profile=${encodeURIComponent(profile.value)}`); if (!response.ok) throw new Error(`State unavailable (${response.status})`); render(await response.json()); if (current?.mode === 'LIVE_DEV_PUBLIC') startRoundEvents(); await getCompass().catch(() => renderCompass({ status: 'UNAVAILABLE' })); }
     refresh.addEventListener('click', async () => {
       refresh.disabled = true;
       notice.textContent = 'Analysis is running…';
@@ -771,10 +771,31 @@
       window.scrollTo(0, 0);
       if (location.hash || isDashboard) document.getElementById(isDashboard ? 'observation-title' : 'hero-title').focus({ preventScroll: true });
     }
+    let roundEvents, roundRefresh = null, refreshAgain = false;
+    function refreshPublishedRound() {
+      if (!dashboardOpen) return;
+      if (roundRefresh) { refreshAgain = true; return; }
+      roundRefresh = getState().catch(error => { notice.textContent = String(error); }).finally(() => {
+        roundRefresh = null;
+        if (refreshAgain) {
+          refreshAgain = false;
+          refreshPublishedRound();
+        }
+      });
+    }
+    function startRoundEvents() {
+      if (roundEvents || !('EventSource' in window)) return;
+      roundEvents = new EventSource('/api/round-events?profile=M30');
+      roundEvents.addEventListener('round-published', refreshPublishedRound);
+      roundEvents.addEventListener('open', refreshPublishedRound);
+    }
     window.addEventListener('hashchange', navigate);
     navigate();
     window.setInterval(() => {
-      if (dashboardOpen && current?.mode === 'LIVE_DEV_PUBLIC') getState().catch(error => { notice.textContent = String(error); });
+      if (!dashboardOpen || current?.mode !== 'LIVE_DEV_PUBLIC') return;
+      startRoundEvents();
+      // Keep the ordinary refresh as reconciliation while Compass still has its own cadence.
+      refreshPublishedRound();
     }, 5000);
   </script>
 </body>
