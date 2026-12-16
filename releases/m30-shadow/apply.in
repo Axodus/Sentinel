@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]:-./apply.sh}")"
+umask 077
+action=${1:-apply}
+case "$action" in
+  apply|rollback) launch=(/usr/bin/sudo /usr/bin/python3 -IB);;
+  validate) launch=(/usr/bin/python3 -IB);;
+  *) exit 2;;
+esac
+digest=@BUNDLE@
+printf '%s  UPDATE.tar.gz\n' "$digest" | /usr/bin/sha256sum -c -
+log=$(/usr/bin/mktemp "$HOME/compass-transition.XXXXXXXX")
+echo "Private transition log: $log"
+if [[ $action != validate ]]; then
+/usr/bin/python3 -IB - "$log" <<'CHECKPOINT' | /usr/bin/tee -a "$log"
+@CHECKPOINT@
+CHECKPOINT
+fi
+"${launch[@]}" -c '
+import hashlib,io,os,pathlib,subprocess,sys,tarfile,tempfile
+raw=sys.stdin.buffer.read(2000001)
+if len(raw)>2000000 or hashlib.sha256(raw).hexdigest()!=sys.argv[1]:sys.exit("BUNDLE_DIGEST_FAILURE")
+with tempfile.TemporaryDirectory(dir="/run" if os.geteuid()==0 else None) as temp:
+    with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as arc:
+        if arc.getnames()!=["SENTINEL-SHADOW.tar.gz","install_successor.py"]:sys.exit("BUNDLE_CONTENT_FAILURE")
+        for entry in arc:
+            if not entry.isfile():sys.exit("NONREGULAR_FILE")
+            f=pathlib.Path(temp)/entry.name
+            b=arc.extractfile(entry).read()
+            with f.open("xb") as h:h.write(b)
+            f.chmod(0o400)
+            if f.read_bytes()!=b or f.stat().st_uid!=os.geteuid():sys.exit("COPY_FAILED")
+    sys.exit(subprocess.run(["/usr/bin/python3","-IB","install_successor.py",sys.argv[2]],
+        cwd=temp,env={"PATH":"/usr/bin:/bin","LC_ALL":"C"},stdin=subprocess.DEVNULL).returncode)
+' "$digest" "$action" < UPDATE.tar.gz | /usr/bin/tee -a "$log"

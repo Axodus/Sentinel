@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compass · M5 shadow</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui;background:#0a111b;color:#dfebfa}
+body{max-width:1160px;margin:auto;padding:clamp(12px,4vw,46px)}
+header,section{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.04em;margin:10px 0}small,p{color:#aabbcf}
+header strong{font-weight:600;color:#64e6cd}section{background:#111f30;border-radius:12px;padding:20px;margin-top:18px}
+b{display:block;font-size:19px;margin-top:5px;font-variant-numeric:tabular-nums}
+main{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left}
+th,td{padding:12px;border-bottom:1px solid #243144;font-size:14px;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:#aabbcf}td:first-child{font-weight:650}td:nth-child(n+5),th:nth-child(n+5){text-align:right}
+[data-state=HOT] td:nth-child(3){color:#69e2c2}[data-state=OBSERVING] td:nth-child(3){color:#ffd48a}
+[data-state=UNKNOWN]{color:#92a6be}
+</style></head>
+<body>
+<header><div><strong>AXODUS / SENTINEL</strong><h1>Compass · M5 shadow</h1></div><strong>Synthetic playback · Offline</strong></header>
+<section aria-live="polite">
+<div><small>Current coverage</small><b id="coverage">—</b></div>
+<div><small>Evidence</small><b id="health">Waiting</b></div>
+<div><small>M5 close · UTC</small><b id="close">—</b></div>
+<div><small>Stream</small><b id="connection">—</b></div>
+</section>
+<p id="context"></p>
+<main><table aria-label="Compass M5 qualifications"><thead><tr>
+<th>Pair</th><th>Side</th><th>State</th><th>Evidence age</th><th>Received · UTC</th><th>Close → receipt</th>
+<th>Receipt → publish</th><th>Valid until · UTC</th>
+</tr></thead><tbody></tbody></table></main>
+<p>v0.3 · Closed candles only. Simulation time is shown in UTC. Missing or expired evidence is unclassified.</p>
+<script>
+const el=id=>document.getElementById(id), body=document.querySelector('tbody');
+const rows=new Map(), events=new EventSource('/api/events');
+const time=t=>t?t.slice(11,23):'—', delay=v=>v==null?'—':v+' ms';
+let timeout, close, expiry;
+function clear(){
+  clearTimeout(expiry); rows.clear();body.replaceChildren();el('health').textContent='Unavailable';
+  el('coverage').textContent='—';el('connection').textContent='Disconnected';
+}
+events.onerror=clear;
+events.onmessage=event=>{
+  const delivered=Date.now(), s=JSON.parse(event.data);
+  clearTimeout(timeout); timeout=setTimeout(clear,3500);
+  if(close!==s.closeAt){ rows.clear();body.replaceChildren();close=s.closeAt; }
+  clearTimeout(expiry);
+  const remaining=Date.parse(s.closeAt)+300000-Date.parse(s.asOf);
+  expiry=setTimeout(()=>{
+    for(const tr of rows.values()){
+      tr.dataset.state='UNKNOWN';tr.dataset.close='';tr.cells[2].textContent='Expired';
+    }
+    el('health').textContent='Expired';el('coverage').textContent='0 / '+s.eligible;
+  },remaining);
+  el('coverage').textContent=s.covered+' / '+s.eligible;
+  el('health').textContent=s.status;
+  el('close').textContent=time(s.closeAt);
+  el('connection').textContent=s.connected?'Connected':'Disconnected';
+  el('context').textContent='M30 '+time(s.sentinelCloseAt)+(s.m30Reused?' · Reused M30 bars '+s.m30Reused+' / '+s.eligible:'')+' · REST '+s.restStatus.replaceAll('_',' ')+' · Updated '+time(s.asOf);
+  if(!s.changed) for(const [key,tr] of rows) if(!s.results.some(r=>r.symbol===key)){tr.remove();rows.delete(key);}
+  for(const r of s.results){
+    const tr=rows.get(r.symbol)||body.insertRow();
+    rows.set(r.symbol,tr);
+    const key=JSON.stringify(r);
+    const age=r.receivedAt?Math.max(0,Math.floor((Date.parse(s.asOf)-Date.parse(r.receivedAt))/1000))+' s':'—';
+    if(tr.signature===key && tr.dataset.state===r.state){tr.cells[3].textContent=age;continue;}
+    tr.signature=key;
+    tr.replaceChildren();
+    tr.dataset.symbol=r.symbol;tr.dataset.state=r.state;
+    const reasons={GAP:'Gap',DISCONNECTED:'Disconnected',WARMING:'Warming',M30_EXPIRED:'M30 expired',
+      M30_PENDING:'Awaiting M30',M5_PENDING:'Awaiting M5'};
+    const label=r.state==='UNKNOWN'?'Unknown · '+(reasons[r.reasons[0]]||'Insufficient evidence'):r.state;
+    for(const cell of [r.symbol,r.side,label,age,time(r.receivedAt),delay(r.closeToReceiveMs),delay(r.receiveToPublishMs),time(r.expiresAt)])
+      tr.insertCell().textContent=cell;
+    tr.dataset.delivered=delivered;
+    tr.dataset.close=r.m5CloseAt||'';
+  }
+};
+</script></body></html>
