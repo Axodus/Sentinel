@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "baseline": {
+    "path": "releases/source/SENTINEL-V02-WATCHDOG-CONTINUOUS-R1.tar.gz",
+    "sha256": "c886743800a776e05e3c5b8eadd38c4a17ee78d6260ab09a76e576d18676ed2b",
+    "manifestSha256": "09490d38a3038b32888dd2c198681187c127ad28c4ecf55d74dc62a3a8641373"
+  },
+  "sourceOrigin": "Sentinel Rev.03 DEV candidate; portable entry and source adaptations maintained in this directory.",
+  "sourceSha256": {
+    "source/trading-core/services/trading-core/dev/sentinel-profile-watch/shadow/bars.mjs": "b742bdae43eee455843c0776785fa06a72bc88ae30018eb8fc53e4fe0c3463dd",
+    "source/v3/loading.mjs": "6e9ab4b8117d80cf52ce6716fe532cc742593d9de2cbaef08322add09a1e789c",
+    "source/v3/local-entry.mjs": "b1bfba73a92e13dcd9ed5abbe3f57291d80bb76a92bf7768fc4adc44aa5668a0",
+    "source/v3/selection.mjs": "4868549e18d5400294b2c949c13ee49695edfa9dc1a775cea35d8ad5a9547c13",
+    "source/v3/service.mjs": "86c4d19b95c5ed7e87c012e6c5f2934856b78cd4a0ba7196748c0d8c55412476",
+    "source/v3/test-selection.mjs": "9f0cabb407583b72aecd6741aee26dfce49220556b82cbd6246e2520688a45f4",
+    "source/v3/transport.mjs": "900e2461c133b0cba6eeb296c58050dfe8af656571c89f6b1b536327766fa0e0"
+  }
+}
